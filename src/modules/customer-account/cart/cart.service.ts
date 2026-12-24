@@ -80,8 +80,12 @@ export class CartService {
   }
 
   /** Carga las líneas con sus relaciones (una consulta) y calcula precio y estado de cada una. */
-  async evaluate(userId: string, at: Date): Promise<EvaluatedLine[]> {
-    const items = await this.items.find({
+  async evaluate(
+    userId: string,
+    at: Date,
+    manager: EntityManager = this.items.manager,
+  ): Promise<EvaluatedLine[]> {
+    const items = await manager.find(CartItem, {
       where: { cart: { userId } },
       relations: {
         product: { restaurant: { city: true } },
@@ -91,7 +95,7 @@ export class CartService {
       },
       order: { createdAt: 'ASC', id: 'ASC' },
     })
-    const prices = await this.pricing.currentUnitPrices(
+    const prices = await this.pricing.currentPricing(
       items.flatMap((item) => (item.product ? [item.product] : [])),
       at,
     )
@@ -115,7 +119,10 @@ export class CartService {
           product: item.product ?? null,
           promotion: item.promotion ?? null,
           options,
-          productPrice: item.product ? (prices.get(item.product.id) ?? null) : null,
+          productPrice: item.product ? (prices.get(item.product.id)?.unitPrice ?? null) : null,
+          productPromotionId: item.product
+            ? (prices.get(item.product.id)?.promotionId ?? null)
+            : null,
         },
         at,
       )
@@ -161,7 +168,7 @@ export class CartService {
    * Crea el carrito si no existe y bloquea su fila: dos "agregar" simultáneos del mismo producto
    * se suman en vez de chocar con `uq_cart_item_product`.
    */
-  private async lockCart(manager: EntityManager, userId: string): Promise<string> {
+  async lockCart(manager: EntityManager, userId: string): Promise<string> {
     await manager.query('INSERT INTO cart (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [
       userId,
     ])

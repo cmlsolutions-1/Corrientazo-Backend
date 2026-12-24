@@ -1,0 +1,70 @@
+import { Body, Controller, Headers, HttpStatus, Post, Res } from '@nestjs/common'
+import {
+  ApiBadRequestResponse,
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiHeader,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
+} from '@nestjs/swagger'
+import { isUUID } from 'class-validator'
+import type { Response } from 'express'
+import { type AuthenticatedUser, CurrentUser, Roles } from '../../../common/auth/auth.decorators.js'
+import { CheckoutResultDto, CreateCheckoutDto } from '../dto/checkout.dto.js'
+import { OrderingErrors } from '../ordering.errors.js'
+import { CheckoutService } from './checkout.service.js'
+
+@ApiTags('cliente: checkout')
+@ApiBearerAuth()
+@ApiUnauthorizedResponse({ description: 'UNAUTHENTICATED' })
+@ApiForbiddenResponse({ description: 'FORBIDDEN: solo rol CUSTOMER' })
+@Roles('CUSTOMER')
+@Controller('checkouts')
+export class CheckoutController {
+  constructor(private readonly checkouts: CheckoutService) {}
+
+  @Post()
+  @ApiOperation({
+    summary: 'Confirma el carrito: un pedido por restaurante',
+    description:
+      'Revalida todo con las reglas de GET /cart/quote, recalcula precios, comisiones y ' +
+      'descuentos de Corrientazo en el servidor, descuenta el inventario y vacía el carrito, ' +
+      'en una sola transacción. Repetir la misma Idempotency-Key devuelve el mismo checkout ' +
+      '(200) sin crear nada. El cobro con Wompi llega en la Fase 7.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'UUID generado por el cliente para este intento de compra',
+  })
+  @ApiCreatedResponse({ type: CheckoutResultDto, description: 'Checkout creado' })
+  @ApiOkResponse({ type: CheckoutResultDto, description: 'Repetición con la misma clave' })
+  @ApiBadRequestResponse({ description: 'VALIDATION_ERROR o IDEMPOTENCY_KEY_REQUIRED' })
+  @ApiNotFoundResponse({ description: 'ADDRESS_NOT_FOUND (también si es de otro cliente)' })
+  @ApiConflictResponse({
+    description:
+      'PRICES_CHANGED (el carrito quedó con los precios nuevos), INSUFFICIENT_STOCK o ' +
+      'IDEMPOTENCY_KEY_REUSED',
+  })
+  @ApiUnprocessableEntityResponse({
+    description:
+      'CHECKOUT_BLOCKED (details.blockers, como la cotización) o PAYMENT_METHOD_UNAVAILABLE',
+  })
+  async create(
+    @CurrentUser() user: AuthenticatedUser,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Body() dto: CreateCheckoutDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CheckoutResultDto> {
+    if (!idempotencyKey || !isUUID(idempotencyKey)) throw OrderingErrors.idempotencyKeyRequired()
+    const { checkout, replayed } = await this.checkouts.checkout(user.id, idempotencyKey, dto)
+    res.status(replayed ? HttpStatus.OK : HttpStatus.CREATED)
+    return checkout
+  }
+}

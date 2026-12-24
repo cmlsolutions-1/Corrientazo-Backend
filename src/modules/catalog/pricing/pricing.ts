@@ -30,8 +30,17 @@ export function unitPriceFor(
   promotion: (PromotionWindow & { promoPrice: bigint }) | null | undefined,
   at: Date,
 ): bigint {
+  return pricingFor(product, promotion, at).unitPrice
+}
+
+/** Precio unitario y la promoción ligada que lo fijó (`null` = precio base). */
+export function pricingFor<P extends PromotionWindow & { promoPrice: bigint; id?: string }>(
+  product: { price: bigint },
+  promotion: P | null | undefined,
+  at: Date,
+): { unitPrice: bigint; promotion: P | null } {
   if (promotion && isPromotionCurrent(promotion, at) && promotion.promoPrice < product.price) {
-    return promotion.promoPrice
+    return { unitPrice: promotion.promoPrice, promotion }
   }
-  return product.price
+  return { unitPrice: product.price, promotion: null }
 }

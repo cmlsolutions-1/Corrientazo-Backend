@@ -1,0 +1,166 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { Transform } from 'class-transformer'
+import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator'
+import { PageQueryDto } from '../../../common/pagination/page.dto.js'
+import {
+  CART_ITEM_TYPES,
+  type CartItemType,
+} from '../../customer-account/entities/cart-item.entity.js'
+import {
+  MEAL_SERVICES,
+  type MealService,
+} from '../../restaurants/entities/restaurant-meal-service.entity.js'
+import { ORDER_STATUSES, type OrderStatus } from '../entities/customer-order.entity.js'
+import { ORDER_EVENT_TYPES, type OrderEventType } from '../entities/order-event.entity.js'
+
+// ---- Salida ----
+
+export class OrderRestaurantDto {
+  @ApiProperty({ format: 'uuid' }) id: string
+  @ApiProperty() slug: string
+  @ApiProperty() name: string
+}
+
+export class OrderItemOptionDto {
+  @ApiProperty({ example: 'Proteína' }) group: string
+  @ApiProperty({ example: 'Pechuga a la plancha' }) name: string
+  @ApiProperty({ example: '9000' }) price: string
+}
+
+export class OrderItemDto {
+  @ApiProperty({ format: 'uuid' }) id: string
+  @ApiProperty({ enum: CART_ITEM_TYPES }) type: CartItemType
+  @ApiProperty() name: string
+  @ApiProperty({ enum: MEAL_SERVICES }) mealService: MealService
+  @ApiProperty({ example: '15000' }) unitPrice: string
+  @ApiProperty() quantity: number
+  @ApiProperty({ example: '30000' }) lineTotal: string
+  @ApiProperty() note: string
+  @ApiProperty({ type: OrderItemOptionDto, isArray: true }) options: OrderItemOptionDto[]
+}
+
+export class OrderEventDto {
+  @ApiProperty({ enum: ORDER_EVENT_TYPES }) type: OrderEventType
+  @ApiProperty({ enum: ORDER_STATUSES, nullable: true }) fromStatus: OrderStatus | null
+  @ApiProperty({ enum: ORDER_STATUSES, nullable: true }) toStatus: OrderStatus | null
+  @ApiProperty({ example: 'Estado: Confirmado' }) description: string
+  @ApiProperty({ format: 'date-time' }) at: string
+}
+
+/** Lo que ve el cliente de su pedido (sin comisiones ni netos de los proveedores). */
+export class CustomerOrderSummaryDto {
+  @ApiProperty({ format: 'uuid' }) id: string
+  @ApiProperty({ example: 'COR-1050' }) orderNumber: string
+  @ApiProperty({ format: 'uuid' }) checkoutId: string
+  @ApiProperty({ enum: ORDER_STATUSES }) status: OrderStatus
+  @ApiProperty({ example: 'Pendiente de aceptación' }) statusLabel: string
+  @ApiProperty({ type: OrderRestaurantDto }) restaurant: OrderRestaurantDto
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Programado' })
+  scheduledFor: string | null
+  @ApiProperty({ example: 35, description: 'Minutos estimados de preparación' })
+  prepEstimateMinutes: number
+  @ApiProperty({ example: '30000' }) foodSubtotal: string
+  @ApiProperty({ example: '4000' }) deliveryFee: string
+  @ApiProperty({ example: '0' }) foodDiscount: string
+  @ApiProperty({ example: '400' }) deliveryDiscount: string
+  @ApiProperty({ type: String, isArray: true }) platformPromotionNames: string[]
+  @ApiProperty({ example: '33600' }) total: string
+  @ApiProperty({ description: 'Unidades del pedido' }) itemCount: number
+  @ApiProperty({ format: 'date-time' }) createdAt: string
+}
+
+export class CustomerOrderDetailDto extends CustomerOrderSummaryDto {
+  @ApiProperty({ type: OrderItemDto, isArray: true }) items: OrderItemDto[]
+  @ApiProperty({ type: OrderEventDto, isArray: true, description: 'Historial, del más antiguo' })
+  history: OrderEventDto[]
+}
+
+export class OrderCustomerDto {
+  @ApiProperty({ example: 'Camila Rojas' }) name: string
+}
+
+/** Lo que ve el restaurante: su comisión y su neto, no los del domicilio. */
+export class RestaurantOrderSummaryDto {
+  @ApiProperty({ format: 'uuid' }) id: string
+  @ApiProperty({ example: 'COR-1050' }) orderNumber: string
+  @ApiProperty({ enum: ORDER_STATUSES }) status: OrderStatus
+  @ApiProperty() statusLabel: string
+  @ApiProperty({ type: OrderCustomerDto }) customer: OrderCustomerDto
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) scheduledFor: string | null
+  @ApiProperty() prepEstimateMinutes: number
+  @ApiProperty({ example: '30000' }) foodSubtotal: string
+  @ApiProperty({ example: '15.00' }) foodCommissionPct: string
+  @ApiProperty({ example: '4500' }) foodCommission: string
+  @ApiProperty({ example: '25500', description: 'subtotal − comisión (no cambia con descuentos)' })
+  restaurantNet: string
+  @ApiProperty() itemCount: number
+  @ApiProperty({ format: 'date-time' }) createdAt: string
+}
+
+export class RestaurantOrderDetailDto extends RestaurantOrderSummaryDto {
+  @ApiProperty({ type: OrderItemDto, isArray: true }) items: OrderItemDto[]
+  @ApiProperty({ type: OrderEventDto, isArray: true }) history: OrderEventDto[]
+}
+
+export class CustomerOrderPageDto {
+  @ApiProperty({ type: CustomerOrderSummaryDto, isArray: true }) items: CustomerOrderSummaryDto[]
+  @ApiProperty() total: number
+  @ApiProperty() limit: number
+  @ApiProperty() offset: number
+}
+
+export class RestaurantOrderPageDto {
+  @ApiProperty({ type: RestaurantOrderSummaryDto, isArray: true })
+  items: RestaurantOrderSummaryDto[]
+  @ApiProperty() total: number
+  @ApiProperty() limit: number
+  @ApiProperty() offset: number
+}
+
+// ---- Entrada ----
+
+/** Filtros del panel del restaurante (operator-experience.tsx). */
+export const RESTAURANT_ORDER_FILTERS = {
+  ACTIVE: ['PENDING', 'CONFIRMED', 'PREPARING', 'READY', 'ON_THE_WAY'],
+  NEW: ['PENDING'],
+  PREPARING: ['CONFIRMED', 'PREPARING'],
+  READY: ['READY', 'ON_THE_WAY'],
+  DELIVERED: ['DELIVERED'],
+  INCIDENTS: ['NOT_RECEIVED'],
+} as const satisfies Record<string, readonly OrderStatus[]>
+export type RestaurantOrderFilter = keyof typeof RESTAURANT_ORDER_FILTERS
+const FILTER_KEYS = Object.keys(RESTAURANT_ORDER_FILTERS) as RestaurantOrderFilter[]
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
+
+export class RestaurantOrdersQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({
+    enum: FILTER_KEYS,
+    default: 'ACTIVE',
+    description:
+      'ACTIVE (cola FIFO), NEW, PREPARING (confirmados y en preparación), READY (listos y en ' +
+      'camino), DELIVERED e INCIDENTS (no recibidos). Los dos últimos, del más reciente.',
+  })
+  @IsOptional()
+  @IsIn(FILTER_KEYS, { message: `filter debe ser uno de: ${FILTER_KEYS.join(', ')}.` })
+  filter?: RestaurantOrderFilter
+
+  @ApiPropertyOptional({ description: 'Busca por número de pedido o nombre del cliente' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString({ message: 'q debe ser texto.' })
+  @MaxLength(100, { message: 'La búsqueda admite máximo 100 caracteres.' })
+  q?: string
+}
+
+/** Lo que el restaurante puede pedir (matriz de autorización, plan §4). */
+export const RESTAURANT_TARGET_STATUSES = ['CONFIRMED', 'REJECTED', 'PREPARING', 'READY'] as const
+export type RestaurantTargetStatus = (typeof RESTAURANT_TARGET_STATUSES)[number]
+
+export class RestaurantTransitionDto {
+  @ApiProperty({ enum: RESTAURANT_TARGET_STATUSES })
+  @IsIn(RESTAURANT_TARGET_STATUSES, {
+    message: `to debe ser uno de: ${RESTAURANT_TARGET_STATUSES.join(', ')}.`,
+  })
+  to: RestaurantTargetStatus
+}

@@ -8,8 +8,8 @@ domiciliarios y un administrador. NestJS + TypeORM + PostgreSQL.
   [decisiones arquitectónicas](docs/database/05-decisiones-arquitectonicas.md).
 - Plan de trabajo, fases, endpoints y decisiones pendientes: [`spec/plan-backend.md`](spec/plan-backend.md).
 
-Estado: **Fase 4 (cuenta del cliente y carrito) terminada**, salvo la billetera (pendiente de
-D-11). Existen:
+Estado: **Fase 5 (checkout y pedidos) terminada**, salvo la billetera (pendiente de D-11), y
+la entrega y el cobro, que llegan con las Fases 6 y 7. Existen:
 
 - `GET /v1/health`, la autenticación (`/v1/auth/*`) y el perfil propio (`/v1/me`);
 - la invitación de proveedores (`/v1/admin/users/invitations`);
@@ -17,7 +17,9 @@ D-11). Existen:
 - la configuración del restaurante propio (`/v1/restaurant/me`);
 - el catálogo público de productos y promociones, y la gestión de productos, promociones y menú
   al gusto del restaurante (`/v1/restaurant/me/*`);
-- las direcciones del cliente (`/v1/me/addresses`), el carrito y su cotización (`/v1/cart`).
+- las direcciones del cliente (`/v1/me/addresses`), el carrito y su cotización (`/v1/cart`);
+- el checkout (`/v1/checkouts`), los pedidos del cliente (`/v1/orders`) y los del restaurante
+  (`/v1/restaurant/me/orders`).
 
 El resto de módulos llega en las fases siguientes.
 
@@ -100,8 +102,8 @@ El resto de módulos llega en las fases siguientes.
   catálogo global por nombre: uno nuevo se agrega y uno existente se reutiliza sin distinguir
   mayúsculas.
 - `imageUrl` recibe una URL http(s). La subida de archivos (S3) es de la Fase 8.
-- `stock` es un valor absoluto, editado bajo bloqueo de fila. El descuento por pedido es del
-  checkout (Fase 5).
+- `stock` es un valor absoluto, editado bajo bloqueo de fila. El checkout lo descuenta y el
+  rechazo o la cancelación lo devuelven.
 
 ## Cuenta del cliente y carrito
 
@@ -151,8 +153,8 @@ responde **404**.
   grupo. Cada comida al gusto es una línea nueva.
 - **Líneas que dejan de estar disponibles:** si un producto se agota, se oculta o le falta
   inventario, o si una promoción vence, una opción se desactiva o el restaurante cierra, la línea
-  no desaparece. Sale con `available: false` e `issue` y no suma al subtotal. El bloqueo
-  definitivo es del checkout (Fase 5).
+  no desaparece. Sale con `available: false` e `issue` y no suma al subtotal; el checkout se
+  bloquea.
 
 **Cotización**
 
@@ -165,12 +167,83 @@ responde **404**.
     si no tiene, los globales; el límite del tramo está incluido; más allá del último, fuera de
     cobertura);
   - la disponibilidad (`AvailabilityService`) en el momento pedido;
+  - los descuentos de Corrientazo y el total (ver Checkout y pedidos);
   - sus motivos de bloqueo.
 - Motivos, en el orden en que el frontend los avisa: `ADDRESS_REQUIRED`, `CART_EMPTY`,
   `RESTAURANT_CLOSED`, `CITY_MISMATCH`, `SCHEDULE_TOO_SOON` (`minNoticeMinutes`),
   `SCHEDULE_TOO_FAR` (`maxScheduleDays`), `OUTSIDE_SCHEDULE`, `ADDRESS_WITHOUT_LOCATION`,
   `OUT_OF_COVERAGE` e `ITEMS_UNAVAILABLE`. `blocker` es el principal.
-- Aún no incluye el domiciliario disponible (Fase 6) ni las promociones de plataforma (Fase 5).
+- Aún no incluye el domiciliario disponible (Fase 6).
+
+## Checkout y pedidos
+
+| Endpoint                                         | Rol        | Qué hace                                                        |
+| ------------------------------------------------ | ---------- | --------------------------------------------------------------- |
+| `POST /v1/checkouts` (`Idempotency-Key: <uuid>`) | CUSTOMER   | Confirma el carrito: un pedido por restaurante                  |
+| `GET /v1/orders`, `GET /v1/orders/:id`           | CUSTOMER   | Mis pedidos (del más reciente) y el detalle con su historial    |
+| `POST /v1/orders/:id/cancel`                     | CUSTOMER   | Cancela mientras está `PENDING`                                 |
+| `GET /v1/restaurant/me/orders?filter=&q=`        | RESTAURANT | Cola y filtros del panel                                        |
+| `GET /v1/restaurant/me/orders/:id`               | RESTAURANT | Detalle con su comisión, su neto y el historial                 |
+| `POST /v1/restaurant/me/orders/:id/transitions`  | RESTAURANT | `{ "to": "CONFIRMED" \| "REJECTED" \| "PREPARING" \| "READY" }` |
+
+Un pedido de otro cliente o de otro restaurante responde **404**.
+
+**Checkout** (`confirmOrder` del frontend), en **una sola transacción**:
+
+1. Revalida con las mismas reglas de `GET /v1/cart/quote` (la misma función, `CartQuoteService.prepare`):
+   restaurante y ciudad activos, misma ciudad, cobertura, horario, anticipación, máximo de días,
+   precios vigentes e inventario. Con algún motivo de bloqueo: 422 `CHECKOUT_BLOCKED`, con
+   `details.blockers` iguales a los de la cotización.
+2. Si un precio cambió desde que se agregó, actualiza el carrito y responde 409 `PRICES_CHANGED`
+   (como el frontend: "revísalo y confirma de nuevo"). La clave queda libre para reintentar.
+3. Crea el `checkout` y un `customer_order` por restaurante con las copias: subtotal, tarifa,
+   comisión del restaurante (`restaurant.service_commission_pct`), comisión de domicilio y las
+   promociones de Corrientazo. Total, comisiones y netos los calculan columnas generadas de la BD.
+4. Copia las líneas (`order_item`, `order_item_option`) con nombre, servicio y precio vigentes.
+5. Descuenta el inventario con `UPDATE … WHERE stock >= q`: si otro pedido se llevó las últimas
+   unidades, se revierte todo (409 `INSUFFICIENT_STOCK`).
+6. Registra el evento `CREATED` y vacía el carrito.
+7. Después del commit emite `order.created` (hoy solo se registra en el log).
+
+- **Idempotencia:** repetir la misma `Idempotency-Key` devuelve el mismo checkout con 200 sin
+  crear nada. La misma clave con otro modo, otra hora, otro medio de pago u otro cliente es 409
+  `IDEMPOTENCY_KEY_REUSED`. Sin clave (o si no es un UUID): 400.
+- Medio de pago: solo `WOMPI` (el cobro llega en la Fase 7).
+
+**Descuentos de Corrientazo** (`platformDiscountFor`, RN-28 y ADR-24):
+
+- Se aplica la mayor promoción vigente que cabe en la comisión, como máximo una de comida y una de
+  domicilio. La comisión se calcula antes del descuento y el descuento sale de ella (D-7): los
+  netos del restaurante y del domiciliario no cambian.
+- La vigencia se evalúa con la **fecha de la compra** en Bogotá, también en pedidos programados (D-10).
+- La cotización (`GET /v1/cart/quote`) los muestra con el mismo cálculo: `foodDiscount`,
+  `deliveryDiscount`, `platformPromotionNames` y `total` por restaurante y en total.
+- Comisión de domicilio: mientras no haya domiciliarios (Fase 6) se usa la regla por defecto de la
+  ciudad (`commission_rule`: la de la ciudad o la global, 10 %), igual que el frontend sin
+  domiciliario; la Fase 6 la recalcula al asignar.
+
+**Estados** (`allowedTransition` del frontend):
+
+| De           | A                          | Quién                            |
+| ------------ | -------------------------- | -------------------------------- |
+| `PENDING`    | `CONFIRMED` o `REJECTED`   | restaurante                      |
+| `CONFIRMED`  | `PREPARING`                | restaurante                      |
+| `PREPARING`  | `READY`                    | restaurante                      |
+| `READY`      | `ON_THE_WAY`               | domiciliario, con el QR (Fase 6) |
+| `ON_THE_WAY` | `DELIVERED`/`NOT_RECEIVED` | domiciliario (Fase 6)            |
+| `PENDING`    | `CANCELLED`                | cliente                          |
+
+- Bloqueo optimista con `version`: de dos peticiones simultáneas, una cambia el pedido y la otra
+  recibe 409 `ORDER_CONCURRENT_UPDATE`. Una transición no permitida es 409
+  `ORDER_INVALID_TRANSITION`. Cada transición registra un `STATUS_CHANGED`.
+- Al **rechazar o cancelar** (D-6): el inventario vuelve **una sola vez** (`stock_released_at`) y
+  se libera la entrega. La entrega y el aviso al domiciliario dependen de la Fase 6: hoy pasan por
+  el punto de extensión `OrderLifecycleHooks` (dentro de la transacción) y el evento
+  `order.status-changed` (después del commit).
+- Filtros del restaurante: `ACTIVE` (por defecto; FIFO, del más antiguo), `NEW`, `PREPARING`
+  (confirmados y en preparación), `READY` (listos y en camino), `DELIVERED` e `INCIDENTS` (no
+  recibidos); los dos últimos, del más reciente. `q` busca en el número y el nombre del cliente.
+- El QR de recogida (al pasar a `READY`) y el de entrega llegan con `delivery` en la Fase 6.
 
 ## Requisitos
 
@@ -255,8 +328,10 @@ desarrollo y obligatorias con `NODE_ENV=production`.
   3. **De datos** (`Reference<Algo>`): los datos de referencia de la plataforma (schema.sql §14).
      Corren en todos los ambientes, son idempotentes (`ON CONFLICT DO NOTHING`) y su `down`
      borra exactamente lo que insertaron. Si hay filas que los referencian, la FK impide el `down`.
-- Los datos de referencia de tablas de fases futuras (`commission_rule`, `delivery_fee_tier`,
-  `platform_payment_method`) llegan con la migración de datos de la fase que crea su tabla.
+- Los datos de referencia de una tabla llegan con la migración de datos de la fase que la crea.
+- Las columnas generadas (`GENERATED ALWAYS … STORED`) se declaran en la entidad con
+  `generatedType` y `asExpression`; TypeORM guarda sus expresiones en `typeorm_metadata` para
+  detectar deriva.
 - `schema.sql` ya no se ejecuta: es el documento de diseño. Nunca se edita una migración ya
   aplicada; se crea otra.
 - Los comandos de migración fuera de Docker leen `DATABASE_URL` del `.env`: créalo antes con
@@ -265,20 +340,24 @@ desarrollo y obligatorias con `NODE_ENV=production`.
   fallan si las entidades y las migraciones no coinciden. La e2e verifica además que el `down` de
   todas las migraciones deja la base vacía.
 
-| Migración                                 | Origen   | Contenido                                                                                                               |
-| ----------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `1798070400000-DatabaseFoundations`       | a mano   | Extensión `citext` y función `fn_set_updated_at()`                                                                      |
-| `1798116404111-IdentitySchema`            | generada | `app_user`, `user_identity`, `auth_refresh_token`, `password_reset_token`                                               |
-| `1798116500000-IdentityTriggers`          | a mano   | Trigger `trg_app_user_updated_at`                                                                                       |
-| `1798117394022-RestaurantsSchema`         | generada | `city`, `restaurant`, `restaurant_service`, `service_schedule`                                                          |
-| `1798117500000-RestaurantsTriggers`       | a mano   | Triggers `trg_<tabla>_updated_at` de esas cuatro tablas                                                                 |
-| `1798117600000-ReferenceCities`           | de datos | Armenia, Pereira y Manizales (ids fijos)                                                                                |
-| `1798126667524-CatalogSchema`             | generada | `allergen`, `product`, `product_ingredient`, `product_allergen`, `promotion`, `menu_option_group`, `custom_menu_option` |
-| `1798126700000-CatalogTriggers`           | a mano   | Triggers `trg_<tabla>_updated_at` de `product`, `promotion` y `custom_menu_option`                                      |
-| `1798126800000-ReferenceMenuOptionGroups` | de datos | Los 23 grupos del menú al gusto (`groupsByService` del frontend)                                                        |
-| `1798141028087-CustomerAccountSchema`     | generada | `customer_address`, `cart`, `cart_item`, `cart_item_option`, `delivery_fee_tier`                                        |
-| `1798141100000-CustomerAccountTriggers`   | a mano   | Triggers `trg_<tabla>_updated_at` de esas tablas y `uq_delivery_fee_tier` como UNIQUE NULLS NOT DISTINCT                |
-| `1798141200000-ReferenceDeliveryFeeTiers` | de datos | Los 5 tramos globales de la tarifa de domicilio (`config.rates`)                                                        |
+| Migración                                 | Origen   | Contenido                                                                                                                                                                                                       |
+| ----------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1798070400000-DatabaseFoundations`       | a mano   | Extensión `citext` y función `fn_set_updated_at()`                                                                                                                                                              |
+| `1798116404111-IdentitySchema`            | generada | `app_user`, `user_identity`, `auth_refresh_token`, `password_reset_token`                                                                                                                                       |
+| `1798116500000-IdentityTriggers`          | a mano   | Trigger `trg_app_user_updated_at`                                                                                                                                                                               |
+| `1798117394022-RestaurantsSchema`         | generada | `city`, `restaurant`, `restaurant_service`, `service_schedule`                                                                                                                                                  |
+| `1798117500000-RestaurantsTriggers`       | a mano   | Triggers `trg_<tabla>_updated_at` de esas cuatro tablas                                                                                                                                                         |
+| `1798117600000-ReferenceCities`           | de datos | Armenia, Pereira y Manizales (ids fijos)                                                                                                                                                                        |
+| `1798126667524-CatalogSchema`             | generada | `allergen`, `product`, `product_ingredient`, `product_allergen`, `promotion`, `menu_option_group`, `custom_menu_option`                                                                                         |
+| `1798126700000-CatalogTriggers`           | a mano   | Triggers `trg_<tabla>_updated_at` de `product`, `promotion` y `custom_menu_option`                                                                                                                              |
+| `1798126800000-ReferenceMenuOptionGroups` | de datos | Los 23 grupos del menú al gusto (`groupsByService` del frontend)                                                                                                                                                |
+| `1798141028087-CustomerAccountSchema`     | generada | `customer_address`, `cart`, `cart_item`, `cart_item_option`, `delivery_fee_tier`                                                                                                                                |
+| `1798141100000-CustomerAccountTriggers`   | a mano   | Triggers `trg_<tabla>_updated_at` de esas tablas y `uq_delivery_fee_tier` como UNIQUE NULLS NOT DISTINCT                                                                                                        |
+| `1798141200000-ReferenceDeliveryFeeTiers` | de datos | Los 5 tramos globales de la tarifa de domicilio (`config.rates`)                                                                                                                                                |
+| `1798144000000-OrderingSequences`         | a mano   | Secuencia `order_number_seq` (desde 1050), que usa el DEFAULT de `customer_order.order_number`                                                                                                                  |
+| `1798144178908-OrderingSchema`            | generada | `commission_rule`, `platform_payment_method`, `platform_promotion`, `checkout`, `customer_order`, `order_item`, `order_item_option`, `order_event`                                                              |
+| `1798144300000-OrderingTriggers`          | a mano   | `fn_forbid_mutation()` y triggers de solo inserción (`order_event`, `commission_rule`), `updated_at`, `uq_commission_rule` NULLS NOT DISTINCT, índices `created_at DESC` y la vista `v_current_commission_rule` |
+| `1798144400000-ReferencePlatformConfig`   | de datos | Medio de pago `WOMPI` y regla global de comisiones (15 % comida, 10 % domicilio)                                                                                                                                |
 
 Seeds: `npm run seed` siembra **solo datos de demostración**, nunca de referencia (esos están en
 las migraciones de datos). Solo inserta en tablas que ya existen. Hoy siembra:
@@ -324,7 +403,7 @@ están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 

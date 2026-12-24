@@ -67,8 +67,8 @@ export class CartController {
     summary: 'Vista previa del checkout por restaurante',
     description:
       'Subtotal, distancia en línea recta, tarifa de domicilio, disponibilidad en el momento ' +
-      'pedido (ahora o programado) y motivos de bloqueo. Sin domiciliario (Fase 6) ni ' +
-      'promociones de plataforma (Fase 5).',
+      'pedido (ahora o programado), descuentos de Corrientazo (vigentes hoy, D-10), total y ' +
+      'motivos de bloqueo. Usa el mismo cálculo que POST /checkouts. Sin domiciliario (Fase 6).',
   })
   @ApiOkResponse({ type: CartQuoteDto })
   @ApiBadRequestResponse({ description: 'VALIDATION_ERROR' })

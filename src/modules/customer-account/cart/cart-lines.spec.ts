@@ -58,6 +58,7 @@ describe('evaluateLine', () => {
     expect(evaluateLine(line({}), NOW)).toEqual({
       mealService: 'LUNCH',
       currentUnitPrice: 15000n,
+      appliedPromotionId: null,
       issue: null,
     })
   })
@@ -82,6 +83,7 @@ describe('evaluateLine', () => {
     expect(evaluateLine(base, NOW)).toEqual({
       mealService: 'LUNCH',
       currentUnitPrice: 15900n,
+      appliedPromotionId: promotion.id,
       issue: null,
     })
     const paused = { ...base, promotion: { ...promotion, active: false } as Promotion }
@@ -101,6 +103,7 @@ describe('evaluateLine', () => {
     expect(evaluateLine(custom, NOW)).toEqual({
       mealService: 'BREAKFAST',
       currentUnitPrice: 9000n,
+      appliedPromotionId: null,
       issue: null,
     })
     for (const broken of [

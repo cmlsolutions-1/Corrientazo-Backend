@@ -58,13 +58,13 @@ function setup({
   } as unknown as DataSource
   const pricing = {
     currentUnitPrice: vi.fn().mockResolvedValue(15000n),
-    currentUnitPrices: vi.fn().mockResolvedValue(new Map()),
+    currentPricing: vi.fn().mockResolvedValue(new Map()),
   } as unknown as PricingService
   const availabilityService = {
     check: vi.fn().mockResolvedValue(availability),
   } as unknown as AvailabilityService
   const service = new CartService(
-    { find: vi.fn().mockResolvedValue([]) } as unknown as Repository<CartItem>,
+    { manager: { find: vi.fn().mockResolvedValue([]) } } as unknown as Repository<CartItem>,
     dataSource,
     pricing,
     availabilityService,

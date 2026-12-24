@@ -170,35 +170,48 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
       distancia, tarifa por tramos, disponibilidad y programación, motivos de bloqueo). Equivale a
       `groups` y `explainWhyCheckoutIsBlocked` del checkout.
 - [ ] Domiciliario disponible en la cotización: depende de `courier` (Fase 6).
-- [ ] Promociones de plataforma en la vista previa: el frontend las muestra; van con el checkout
-      (Fase 5).
+- [x] Promociones de plataforma en la vista previa: hechas en la Fase 5.
 - [x] Tablas `customer_address`, `cart`, `cart_item`, `cart_item_option` y `delivery_fee_tier`
       (migración generada), triggers y `uq_delivery_fee_tier` NULLS NOT DISTINCT (a mano), tramos
       globales (migración de datos `ReferenceDeliveryFeeTiers`); seeds de direcciones y carritos.
 
 ### Fase 5 · Checkout y pedidos (L) · núcleo
-- [ ] `POST /checkouts` con `Idempotency-Key`, en **una transacción**:
-  1. Revalidar todo lo de RN-06, RN-07 y RN-08 (restaurante activo, misma ciudad, cobertura,
-     horario, anticipación y máximo de días, precios, inventario).
-  2. Crear `checkout`, un `customer_order` por restaurante con los snapshots, la comisión del
-     restaurante y la del domiciliario asignado, y la promoción de Corrientazo de cada tipo
-     (`PricingService.platformDiscount`, equivalente a `platformDiscountFor`); `order_item` y
-     `order_item_option`.
-  3. Descontar stock con `UPDATE … WHERE stock >= q`.
-  4. Crear `delivery` (destino copiado, distancia y tarifa) y asignar automáticamente (fase 6).
-  5. Crear `order_payment` FOOD y DELIVERY en PENDING e iniciar el cobro de la compra en Wompi (fase 7).
-  6. Insertar `order_event` (CREATED y asignación automática) y vaciar el carrito.
-  7. Después del commit: emitir `OrderCreated` (notificaciones al restaurante y al domiciliario).
-- [ ] `OrderStateMachine` (tabla de transiciones de `allowedTransition`) con bloqueo optimista
-      (`version`) y eventos `STATUS_CHANGED`.
-- [ ] Cliente: `GET /orders`, `GET /orders/:id` (con QR de entrega si está EN_CAMINO, e historia), `POST /orders/:id/cancel` (solo PENDING, libera stock una vez).
-- [ ] Restaurante: `GET /restaurant/me/orders?filter=` (cola FIFO y filtros del panel),
-      `POST /restaurant/me/orders/:id/transitions` (`CONFIRMED`, `REJECTED`, `PREPARING`, `READY`).
-      Al pasar a READY se genera `pickup_qr_token`; `GET /restaurant/me/orders/:id` lo devuelve mientras no se haya recogido.
-- [ ] Al RECHAZAR o CANCELAR: devolver el stock, liberar la entrega y notificar (corrige las inconsistencias 6 y 8).
+- [x] `POST /checkouts` con `Idempotency-Key` (misma clave → mismo checkout con 200; con otra
+      compra u otro cliente → 409), en **una transacción** serializada por cliente (fila del carrito):
+  1. [x] Revalidar todo lo de RN-06, RN-07 y RN-08 con la misma función de la cotización
+     (`CartQuoteService.prepare`); con bloqueos, 422 `CHECKOUT_BLOCKED`. Un precio cambiado
+     actualiza el carrito y responde 409 `PRICES_CHANGED`, como el frontend.
+  2. [x] Crear `checkout`, un `customer_order` por restaurante con los snapshots, la comisión del
+     restaurante y la promoción de Corrientazo de cada tipo (`settle`/`platformDiscountFor` en
+     `finance/settlement.ts`); `order_item` y `order_item_option`. La comisión de domicilio es,
+     hasta la Fase 6, la regla por defecto de la ciudad (`commission_rule`), como el frontend sin
+     domiciliario.
+  3. [x] Descontar stock con `UPDATE … WHERE stock >= q` (en orden de id).
+  4. [ ] Crear `delivery` y asignar automáticamente: **Fase 6**. Punto de extensión:
+     `OrderLifecycleHooks.ordersCreated` (dentro de la transacción, recibe el destino copiado).
+  5. [ ] Crear `order_payment` e iniciar el cobro: **Fase 7** (mismo punto de extensión).
+  6. [x] Insertar `order_event` CREATED y vaciar el carrito.
+  7. [x] Después del commit: emitir `OrderCreated` (`@nestjs/event-emitter`; hoy solo un oyente
+     que deja constancia en el log, las notificaciones son de la Fase 8).
+- [x] `OrderStateMachine` (`order-state-machine.ts`, tabla de `allowedTransition`) con bloqueo
+      optimista (`version`) y eventos `STATUS_CHANGED`.
+- [x] Cliente: `GET /orders`, `GET /orders/:id` (con historia; el QR de entrega es de la Fase 6),
+      `POST /orders/:id/cancel` (solo PENDING, libera stock una vez).
+- [x] Restaurante: `GET /restaurant/me/orders?filter=&q=` (cola FIFO y filtros del panel),
+      `POST /restaurant/me/orders/:id/transitions` (`CONFIRMED`, `REJECTED`, `PREPARING`, `READY`),
+      `GET /restaurant/me/orders/:id`. El `pickup_qr_token` vive en `delivery`: **Fase 6**.
+- [x] Al RECHAZAR o CANCELAR (D-6): devolver el stock una sola vez (`stock_released_at`). Liberar la
+      entrega y avisar al domiciliario: `OrderLifecycleHooks.orderReleased` (en la transacción) y el
+      evento `order.status-changed` (después del commit), que implementa la Fase 6.
+- [x] La cotización muestra los descuentos de Corrientazo y el total final con el mismo cálculo.
+- [x] Tablas `commission_rule`, `platform_payment_method`, `platform_promotion`, `checkout`,
+      `customer_order`, `order_item`, `order_item_option` y `order_event` (generada), secuencia
+      `order_number_seq` y triggers, solo inserción, NULLS NOT DISTINCT, índices DESC y
+      `v_current_commission_rule` (a mano); WOMPI y la regla global (`ReferencePlatformConfig`).
+- [ ] Pedidos de demostración en el seed: no se agregaron (dependen de domiciliarios y pagos).
 
 **Aceptación:** prueba de concurrencia en la que dos checkouts compran la última unidad y uno
-falla; pruebas de todas las transiciones permitidas y prohibidas por rol.
+falla; pruebas de todas las transiciones permitidas y prohibidas por rol. **Cumplida.**
 
 ### Fase 6 · Logística (L)
 - [ ] `DispatchService.candidates(restaurantId)`: misma ciudad, disponible, sin novedad,
@@ -309,9 +322,9 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 | ~~D-3~~ | **Resuelta provisionalmente: línea recta (haversine) detrás de un puerto** (`DistanceService`). La dirección guarda latitud y longitud que envía el frontend; sin geocodificación. Queda abierto pasar a distancias por ruta (Google Routes con clave de servidor u OSRM propio): solo cambia el adaptador | 4 |
 | D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? | 6 |
 | D-5 | ¿El domiciliario puede rechazar una asignación? | 6 |
-| D-6 | ¿Se notifica al domiciliario y se libera la entrega al cancelar o rechazar? (recomendado: sí) | 5 |
+| ~~D-6~~ | **Resuelta: sí.** Al rechazar o cancelar se devuelve el stock una sola vez, se libera la entrega y se avisa al domiciliario asignado (lo que depende de domiciliarios llega en la Fase 6 por `OrderLifecycleHooks` y `order.status-changed`) | 5 |
 | ~~D-7~~ | **Resuelta por el frontend:** la comisión se calcula antes del descuento y el descuento de plataforma sale de ella | 5 |
-| D-10 | Las promociones de Corrientazo, ¿aplican también a pedidos programados para un día fuera de la vigencia? (hoy se evalúa con la fecha de la compra) | 5 |
+| ~~D-10~~ | **Resuelta: fecha de la compra** (en Bogotá), también en pedidos programados, para las promociones de Corrientazo y las del restaurante. La cotización muestra los mismos descuentos que aplica el checkout | 5 |
 | D-11 | ¿Se conserva la billetera de tarjetas si el checkout ya no la usa? | 7 |
 | D-8 | ¿El admin puede asignar un domiciliario no disponible o con novedad? | 6 |
 | D-9 | ¿Se cobra el domicilio en el mismo cobro que la comida (`deliveryPaidWithFood`)? | 7 |

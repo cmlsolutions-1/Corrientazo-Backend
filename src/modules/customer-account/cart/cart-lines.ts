@@ -40,11 +40,15 @@ export interface LoadedLine {
   options: LineOption[]
   /** Precio vigente del producto (con su promoción ligada), calculado por PricingService. */
   productPrice: bigint | null
+  /** Promoción ligada que fijó `productPrice`, si la hubo. */
+  productPromotionId?: string | null
 }
 
 export interface LineEvaluation {
   mealService: MealService
   currentUnitPrice: bigint
+  /** Promoción aplicada (`order_item.promotion_id`): la ligada vigente o la independiente. */
+  appliedPromotionId: string | null
   issue: LineIssue | null
 }
 
@@ -63,6 +67,7 @@ export function evaluateLine(line: LoadedLine, at: Date): LineEvaluation {
     return {
       mealService: product.mealService,
       currentUnitPrice: line.productPrice ?? product.price,
+      appliedPromotionId: line.productPromotionId ?? null,
       issue: closed
         ? closedIssue
         : !product.active
@@ -85,6 +90,7 @@ export function evaluateLine(line: LoadedLine, at: Date): LineEvaluation {
     return {
       mealService: promotion.mealService!,
       currentUnitPrice: promotion.promoPrice,
+      appliedPromotionId: promotion.id,
       issue: closed
         ? closedIssue
         : !isPromotionCurrent(promotion, at)
@@ -105,6 +111,7 @@ export function evaluateLine(line: LoadedLine, at: Date): LineEvaluation {
   return {
     mealService,
     currentUnitPrice: line.options.reduce((sum, option) => sum + option.price, 0n),
+    appliedPromotionId: null,
     issue: closed
       ? closedIssue
       : valid

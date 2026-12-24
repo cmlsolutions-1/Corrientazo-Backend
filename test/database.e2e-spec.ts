@@ -1,4 +1,5 @@
-import type { DataSource } from 'typeorm'
+import { DataSource } from 'typeorm'
+import { buildDataSourceOptions } from '../src/database/database.options.js'
 import { ReferenceMenuOptionGroups1798126800000 } from '../src/database/migrations/1798126800000-ReferenceMenuOptionGroups.js'
 import {
   demoAddresses,
@@ -15,7 +16,7 @@ import {
   type TestDatabase,
 } from './support/test-database.js'
 
-/** Tablas creadas hasta la Fase 4 (cuenta del cliente y carrito). Crece fase a fase. */
+/** Tablas creadas hasta la Fase 5 (checkout y pedidos). Crece fase a fase. */
 const EXPECTED_TABLES = [
   'allergen',
   'app_user',
@@ -23,12 +24,20 @@ const EXPECTED_TABLES = [
   'cart',
   'cart_item',
   'cart_item_option',
+  'checkout',
   'city',
+  'commission_rule',
   'custom_menu_option',
   'customer_address',
+  'customer_order',
   'delivery_fee_tier',
   'menu_option_group',
+  'order_event',
+  'order_item',
+  'order_item_option',
   'password_reset_token',
+  'platform_payment_method',
+  'platform_promotion',
   'product',
   'product_allergen',
   'product_ingredient',
@@ -40,6 +49,9 @@ const EXPECTED_TABLES = [
 ]
 
 /** Tablas con `updated_at`: cada una tiene su trigger `trg_<tabla>_updated_at` (schema.sql §13). */
+/** Tablas de solo inserción: trigger `trg_<tabla>_immutable` con fn_forbid_mutation (§13). */
+const INSERT_ONLY_TABLES = ['commission_rule', 'order_event']
+
 const UPDATED_AT_TABLES = [
   'app_user',
   'cart',
@@ -47,7 +59,10 @@ const UPDATED_AT_TABLES = [
   'city',
   'custom_menu_option',
   'customer_address',
+  'customer_order',
   'delivery_fee_tier',
+  'platform_payment_method',
+  'platform_promotion',
   'product',
   'promotion',
   'restaurant',
@@ -64,7 +79,7 @@ async function tables(dataSource: DataSource): Promise<string[]> {
   const rows = await dataSource.query<Array<{ table_name: string }>>(
     `SELECT table_name FROM information_schema.tables
      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-       AND table_name <> 'typeorm_migrations'
+       AND table_name NOT IN ('typeorm_migrations', 'typeorm_metadata')
      ORDER BY table_name`,
   )
   return rows.map((row) => row.table_name)
@@ -91,11 +106,32 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       `SELECT tgname FROM pg_trigger WHERE NOT tgisinternal ORDER BY tgname`,
     )
     expect(triggers.map((row) => row.tgname)).toEqual(
-      UPDATED_AT_TABLES.map((table) => `trg_${table}_updated_at`).sort(),
+      [
+        ...UPDATED_AT_TABLES.map((table) => `trg_${table}_updated_at`),
+        ...INSERT_ONLY_TABLES.map((table) => `trg_${table}_immutable`),
+      ].sort(),
     )
     expect(
       await count(dataSource, `SELECT count(*) AS n FROM pg_extension WHERE extname = 'citext'`),
     ).toBe(1)
+  })
+
+  it('las migraciones corren sin cargar entidades, como el runner del contenedor', async () => {
+    const other = await createTestDatabase()
+    try {
+      await other.dataSource.destroy()
+      const bare = new DataSource(
+        buildDataSourceOptions({ DATABASE_URL: other.url }, { migrations: projectMigrations }),
+      )
+      await bare.initialize()
+      try {
+        expect(await bare.runMigrations()).toHaveLength(projectMigrations.length)
+      } finally {
+        await bare.destroy()
+      }
+    } finally {
+      await other.drop()
+    }
   })
 
   it('las entidades y las migraciones no divergen (equivale a migration:generate --check)', async () => {
@@ -133,6 +169,24 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         ['10.00', '8000'],
       ].map(([max_km, fee]) => ({ city_id: null, max_km, fee })),
     )
+    expect(
+      await dataSource.query(
+        'SELECT code, label, channel, active, sort_order FROM platform_payment_method',
+      ),
+    ).toEqual([{ code: 'WOMPI', label: 'Wompi', channel: 'GATEWAY', active: true, sort_order: 1 }])
+    const rules = await dataSource.query<Array<Record<string, unknown>>>(
+      `SELECT city_id, food_commission_pct, delivery_commission_pct,
+              effective_from = '2026-01-01T00:00:00-05:00'::timestamptz AS from_2026
+       FROM commission_rule`,
+    )
+    expect(rules).toEqual([
+      {
+        city_id: null,
+        food_commission_pct: '15.00',
+        delivery_commission_pct: '10.00',
+        from_2026: true,
+      },
+    ])
     // Sin datos de demostración: el seed no los siembra aquí.
     expect(await count(dataSource, 'SELECT count(*) AS n FROM restaurant')).toBe(0)
     expect(await count(dataSource, 'SELECT count(*) AS n FROM allergen')).toBe(0)
@@ -231,6 +285,44 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         'ck_delivery_fee_tier_fee',
         'uq_delivery_fee_tier',
         'delivery_fee_tier_city_id_fkey',
+        'ck_platform_payment_method_channel',
+        'ck_commission_rule_food',
+        'ck_commission_rule_delivery',
+        'uq_commission_rule',
+        'commission_rule_city_id_fkey',
+        'ck_platform_promotion_kind',
+        'ck_platform_promotion_name',
+        'ck_platform_promotion_percent',
+        'ck_platform_promotion_dates',
+        'uq_checkout_id_user',
+        'uq_checkout_idempotency',
+        'ck_checkout_delivery_mode',
+        'ck_checkout_requested_for',
+        'checkout_payment_method_code_fkey',
+        'uq_customer_order_number',
+        'fk_customer_order_checkout',
+        'ck_customer_order_status',
+        'ck_customer_order_prep',
+        'ck_customer_order_amounts',
+        'ck_customer_order_food_discount',
+        'ck_customer_order_delivery_discount',
+        'ck_customer_order_food_pct',
+        'ck_customer_order_delivery_pct',
+        'ck_customer_order_stock_release',
+        'ck_customer_order_finances',
+        'customer_order_food_platform_promotion_id_fkey',
+        'customer_order_delivery_platform_promotion_id_fkey',
+        'ck_order_item_type',
+        'ck_order_item_meal',
+        'ck_order_item_price',
+        'ck_order_item_quantity',
+        'ck_order_item_kind',
+        'order_item_order_id_fkey',
+        'ck_order_item_option_price',
+        'order_item_option_custom_menu_option_id_fkey',
+        'ck_order_event_type',
+        'ck_order_event_status_change',
+        'order_event_order_id_fkey',
       ]),
     )
   })
@@ -374,6 +466,169 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     ).toBe(6)
   })
 
+  describe('pedidos (schema.sql §7)', () => {
+    const customer = `(SELECT id FROM app_user WHERE email = 'cliente@corrientazo.demo')`
+    const restaurant = `(SELECT id FROM restaurant WHERE slug = 'cocina-dona-maria')`
+    let checkoutId: string
+
+    /** Inserta un pedido de 30 000 + 4 000 con comisiones 15 % y 10 % (4 500 y 400). */
+    const insertOrder = (
+      extra: { columns: string; values: string } = { columns: '', values: '' },
+    ) =>
+      database.dataSource.query<Array<Record<string, string>>>(
+        `INSERT INTO customer_order (checkout_id, customer_id, restaurant_id, prep_estimate_minutes,
+           food_subtotal, delivery_fee, food_commission_pct, delivery_commission_pct${extra.columns})
+         VALUES ($1, ${customer}, ${restaurant}, 30, 30000, 4000, 15, 10${extra.values})
+         RETURNING *`,
+        [checkoutId],
+      )
+    const promotion = async (kind: 'FOOD' | 'DELIVERY') =>
+      (
+        await database.dataSource.query<Array<{ id: string }>>(
+          `INSERT INTO platform_promotion (name, kind, percent, starts_on, ends_on)
+           VALUES ('Promo de prueba', $1, 10, '2026-01-01', '2026-12-31') RETURNING id`,
+          [kind],
+        )
+      )[0].id
+
+    beforeAll(async () => {
+      ;[{ id: checkoutId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO checkout (user_id, payment_method_code, delivery_mode, idempotency_key)
+         VALUES (${customer}, 'WOMPI', 'ASAP', gen_random_uuid()) RETURNING id`,
+      )
+    })
+
+    it('las columnas generadas calculan total, comisiones y netos como settlementFor', async () => {
+      const food = await promotion('FOOD')
+      const [order] = await insertOrder({
+        columns: ', food_platform_promotion_id, food_discount_amount',
+        values: `, '${food}', 3000`,
+      })
+      expect(order).toMatchObject({
+        order_number: expect.stringMatching(/^COR-1\d{3,}$/),
+        status: 'PENDING',
+        version: 1,
+        total_amount: '31000',
+        food_commission_amount: '4500',
+        delivery_commission_amount: '400',
+        restaurant_net_amount: '25500', // el descuento no toca el neto del proveedor
+        courier_net_amount: '3600',
+      })
+      await expect(
+        database.dataSource.query(`UPDATE customer_order SET total_amount = 1 WHERE id = $1`, [
+          order.id,
+        ]),
+      ).rejects.toMatchObject({ driverError: { code: '428C9' } }) // columna generada
+    })
+
+    it('un descuento mayor que la comisión, o sin promoción, se rechaza', async () => {
+      const food = await promotion('FOOD')
+      const delivery = await promotion('DELIVERY')
+      const cases: Array<[string, string, string]> = [
+        [
+          ', food_platform_promotion_id, food_discount_amount',
+          `, '${food}', 4501`,
+          'ck_customer_order_food_discount',
+        ],
+        [', food_discount_amount', ', 100', 'ck_customer_order_food_discount'],
+        [', food_platform_promotion_id', `, '${food}'`, 'ck_customer_order_food_discount'],
+        [
+          ', delivery_platform_promotion_id, delivery_discount_amount',
+          `, '${delivery}', 401`,
+          'ck_customer_order_delivery_discount',
+        ],
+        [', delivery_discount_amount', ', -1', 'ck_customer_order_delivery_discount'],
+      ]
+      for (const [columns, values, constraint] of cases) {
+        await expect(insertOrder({ columns, values })).rejects.toMatchObject({
+          driverError: { code: '23514', constraint },
+        })
+      }
+      // El límite exacto cabe: la comisión entera financia el descuento.
+      await expect(
+        insertOrder({
+          columns: ', delivery_platform_promotion_id, delivery_discount_amount',
+          values: `, '${delivery}', 400`,
+        }),
+      ).resolves.toHaveLength(1)
+    })
+
+    it('stock_released_at solo en REJECTED o CANCELLED; un pedido no cambia de cliente', async () => {
+      await expect(
+        insertOrder({ columns: ', stock_released_at', values: ', now()' }),
+      ).rejects.toMatchObject({
+        driverError: { code: '23514', constraint: 'ck_customer_order_stock_release' },
+      })
+      await expect(
+        database.dataSource.query(
+          `INSERT INTO customer_order (checkout_id, customer_id, restaurant_id, prep_estimate_minutes,
+             food_subtotal, delivery_fee, food_commission_pct, delivery_commission_pct)
+           VALUES ($1, (SELECT id FROM app_user WHERE email = 'laura@corrientazo.demo'), ${restaurant},
+             30, 1000, 0, 15, 10)`,
+          [checkoutId],
+        ),
+      ).rejects.toMatchObject({
+        driverError: { code: '23503', constraint: 'fk_customer_order_checkout' },
+      })
+    })
+
+    it('order_event y commission_rule son de solo inserción', async () => {
+      const [order] = await insertOrder()
+      await database.dataSource.query(
+        `INSERT INTO order_event (order_id, event_type, to_status, description)
+         VALUES ($1, 'CREATED', 'PENDING', 'Pedido creado')`,
+        [order.id],
+      )
+      for (const statement of [
+        `UPDATE order_event SET description = 'x' WHERE order_id = '${order.id}'`,
+        `DELETE FROM order_event WHERE order_id = '${order.id}'`,
+        `UPDATE commission_rule SET food_commission_pct = 1`,
+        `DELETE FROM commission_rule`,
+      ]) {
+        await expect(database.dataSource.query(statement)).rejects.toMatchObject({
+          driverError: { code: '23001' }, // restrict_violation
+        })
+      }
+      await expect(
+        database.dataSource.query(
+          `INSERT INTO order_event (order_id, event_type, description) VALUES ($1, 'STATUS_CHANGED', 'x')`,
+          [order.id],
+        ),
+      ).rejects.toMatchObject({
+        driverError: { code: '23514', constraint: 'ck_order_event_status_change' },
+      })
+    })
+
+    it('una sola regla global por fecha (NULLS NOT DISTINCT) y los índices DESC de schema.sql', async () => {
+      const [rule] = await database.dataSource.query<Array<{ def: string }>>(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'uq_commission_rule'`,
+      )
+      expect(rule.def).toBe('UNIQUE NULLS NOT DISTINCT (city_id, effective_from)')
+      await expect(
+        database.dataSource.query(
+          `INSERT INTO commission_rule (city_id, food_commission_pct, delivery_commission_pct, effective_from)
+           VALUES (NULL, 1, 1, '2026-01-01T00:00:00-05:00')`,
+        ),
+      ).rejects.toMatchObject({ driverError: { code: '23505', constraint: 'uq_commission_rule' } })
+      const indexes = await database.dataSource.query<Array<{ indexdef: string }>>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname IN
+           ('ix_checkout_user', 'ix_customer_order_customer', 'ix_customer_order_restaurant',
+            'ix_customer_order_status')
+         ORDER BY indexname`,
+      )
+      expect(indexes.map((row) => row.indexdef.replace(/.* USING btree /, ''))).toEqual([
+        '(user_id, created_at DESC)',
+        '(customer_id, created_at DESC)',
+        '(restaurant_id, status, created_at DESC)',
+        '(status, created_at DESC)',
+      ])
+      const [current] = await database.dataSource.query<Array<{ n: string }>>(
+        `SELECT count(*) AS n FROM v_current_commission_rule WHERE delivery_commission_pct = 10`,
+      )
+      expect(Number(current.n)).toBe(3) // una fila por ciudad, con la regla global
+    })
+  })
+
   it('la FK compuesta por rol impide quitarle el rol RESTAURANT al dueño (ADR-16)', async () => {
     await expect(
       database.dataSource.query(
@@ -416,13 +671,21 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(4) // ReferencePlatformConfig, OrderingTriggers, OrderingSchema, OrderingSequences
+    expect(
+      await count(
+        dataSource,
+        `SELECT count(*) AS n FROM pg_class WHERE relname = 'order_number_seq'`,
+      ),
+    ).toBe(0)
+    expect(await count(dataSource, `SELECT count(*) AS n FROM typeorm_metadata`)).toBe(0)
     await undo(1) // ReferenceDeliveryFeeTiers
     expect(await count(dataSource, 'SELECT count(*) AS n FROM delivery_fee_tier')).toBe(0)
     await undo(3) // CustomerAccountTriggers, CustomerAccountSchema, ReferenceMenuOptionGroups
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 7)
+    await undo(projectMigrations.length - 11)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

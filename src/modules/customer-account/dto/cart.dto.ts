@@ -124,6 +124,14 @@ export class QuoteGroupDto {
   distanceKm: number | null
   @ApiProperty({ type: String, nullable: true, example: '4000', description: 'null = sin tarifa' })
   deliveryFee: string | null
+  @ApiProperty({ example: '0', description: 'Descuento de Corrientazo en la comida' })
+  foodDiscount: string
+  @ApiProperty({ example: '400', description: 'Descuento de Corrientazo en el domicilio' })
+  deliveryDiscount: string
+  @ApiProperty({ type: String, isArray: true, example: ['Domicilio feliz'] })
+  platformPromotionNames: string[]
+  @ApiProperty({ example: '33600', description: 'subtotal + domicilio − descuentos' })
+  total: string
   @ApiProperty({ type: QuoteAvailabilityDto }) availability: QuoteAvailabilityDto
   @ApiProperty({ type: BlockerDto, isArray: true }) blockers: BlockerDto[]
 }
@@ -142,9 +150,13 @@ export class CartQuoteDto {
   @ApiProperty({ type: QuoteGroupDto, isArray: true }) groups: QuoteGroupDto[]
   @ApiProperty({ example: '30000' }) foodSubtotal: string
   @ApiProperty({ example: '4000' }) deliveryTotal: string
+  @ApiProperty({ example: '0', description: 'Descuentos de Corrientazo en comida' })
+  foodDiscount: string
+  @ApiProperty({ example: '400', description: 'Descuentos de Corrientazo en domicilio' })
+  deliveryDiscount: string
   @ApiProperty({
-    example: '34000',
-    description: 'Sin descuentos ni promociones de plataforma (Fase 5)',
+    example: '33600',
+    description: 'Lo que pagará el cliente: comida + domicilio − descuentos de Corrientazo',
   })
   total: string
   @ApiProperty() readyToConfirm: boolean

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { APP_FILTER, APP_PIPE } from '@nestjs/core'
+import { EventEmitterModule } from '@nestjs/event-emitter'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { LoggerModule } from 'nestjs-pino'
 import { API_PREFIX } from './app.setup.js'
@@ -13,6 +14,7 @@ import { CatalogModule } from './modules/catalog/catalog.module.js'
 import { CustomerAccountModule } from './modules/customer-account/customer-account.module.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { IdentityModule } from './modules/identity/identity.module.js'
+import { OrderingModule } from './modules/ordering/ordering.module.js'
 import { RestaurantsModule } from './modules/restaurants/restaurants.module.js'
 import { TerritoryModule } from './modules/territory/territory.module.js'
 
@@ -43,12 +45,15 @@ import { TerritoryModule } from './modules/territory/territory.module.js'
         autoLoadEntities: true,
       }),
     }),
+    // Eventos de dominio (se emiten después del commit).
+    EventEmitterModule.forRoot(),
     HealthModule,
     IdentityModule,
     TerritoryModule,
     RestaurantsModule,
     CatalogModule,
     CustomerAccountModule,
+    OrderingModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
