@@ -8,11 +8,12 @@ domiciliarios y un administrador. NestJS + TypeORM + PostgreSQL.
   [decisiones arquitectónicas](docs/database/05-decisiones-arquitectonicas.md).
 - Plan de trabajo, fases, endpoints y decisiones pendientes: [`spec/plan-backend.md`](spec/plan-backend.md).
 
-Estado: **Fase 2 (territorio, restaurantes y horarios) terminada**. Existen `GET /v1/health`, la
-autenticación (`/v1/auth/*`), el perfil propio (`/v1/me`), la invitación de proveedores
+Estado: **Fase 3 (catálogo y oferta) terminada**. Existen `GET /v1/health`, la autenticación
+(`/v1/auth/*`), el perfil propio (`/v1/me`), la invitación de proveedores
 (`/v1/admin/users/invitations`), el catálogo de ciudades y restaurantes con su disponibilidad
-horaria, y la configuración del restaurante propio (`/v1/restaurant/me`). El resto de módulos
-llega en las fases siguientes.
+horaria, la configuración del restaurante propio (`/v1/restaurant/me`), el catálogo público de
+productos y promociones, y la gestión de productos, promociones y menú al gusto del restaurante
+(`/v1/restaurant/me/*`). El resto de módulos llega en las fases siguientes.
 
 ## Autenticación
 
@@ -59,6 +60,42 @@ llega en las fases siguientes.
 - La disponibilidad replica `serviceAvailability` del frontend: se evalúa al minuto y la franja
   incluye su hora final (un almuerzo de 11:00 a 16:30 está disponible a las 16:30).
 - En esta fase los restaurantes vienen del seed; el alta por el admin es de la Fase 8 (RN-31).
+
+## Catálogo y oferta
+
+| Endpoint                                                              | Acceso     | Qué hace                                                                                |
+| --------------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------- |
+| `GET /v1/products?cityId=&mealService=&type=&q=&limit=&offset=`       | público    | Productos visibles y no agotados de restaurantes activos en ciudades activas, paginados |
+| `GET /v1/products/:id`                                                | público    | Detalle con ingredientes, alérgenos y promoción vigente                                 |
+| `GET /v1/promotions/current?cityId=&limit=&offset=`                   | público    | "Promociones para hoy" (vigencia en `America/Bogota`)                                   |
+| `GET /v1/menu-option-groups?mealService=`                             | público    | Grupos del menú al gusto (datos de referencia)                                          |
+| `GET/POST /v1/restaurant/me/products`, `GET/PATCH …/products/:id`     | RESTAURANT | Productos propios: datos, agotar (`soldOut`), ocultar (`active`), inventario (`stock`)  |
+| `GET/POST /v1/restaurant/me/promotions`, `GET/PATCH …/promotions/:id` | RESTAURANT | Promociones ligadas a un producto (máximo una) o independientes; pausar con `active`    |
+| `GET/POST /v1/restaurant/me/custom-menu-options`, `GET/PATCH …/:id`   | RESTAURANT | Opciones del menú al gusto; activar o desactivar con `active`                           |
+
+- Es el filtro del catálogo del frontend: `restaurante activo && producto activo && !agotado`. Un
+  producto sin inventario sigue en la lista (el frontend lo muestra pero no deja agregarlo).
+- `q` busca sin tildes ni mayúsculas en nombre, descripción, ingredientes y nombre del
+  restaurante.
+- El detalle de un producto oculto es 404. Uno agotado sale con `soldOut: true` y uno de un
+  restaurante suspendido, con `restaurant.active: false`. Las reseñas llegan en la Fase 8.
+- Precio: `currentPrice` es el de la promoción ligada si está activa y vigente hoy en Bogotá;
+  si no, el precio base. `PricingService.currentUnitPrice()` lo calcula para el carrito y el
+  checkout. Los montos viajan como texto (`"18000"`) y se reciben como enteros JSON.
+- Promociones (RN-24): el precio promocional debe ser menor que el habitual (ligada) o que el
+  original (independiente), y el fin no puede ser anterior al inicio (400 `INVALID_PROMOTION`).
+  Una ligada hereda descripción, imagen, servicio y precio del producto: enviarlos es 400. Solo se
+  promocionan productos visibles y no agotados (409 `PRODUCT_NOT_PROMOTABLE`), y una segunda
+  promoción para el mismo producto es 409 `PROMOTION_ALREADY_EXISTS`.
+- No hay `DELETE`: los productos se ocultan, las promociones se pausan y las opciones se
+  desactivan (ADR-19; el frontend tampoco borra).
+- Un recurso de otro restaurante responde **404** (no 403), igual que uno inexistente.
+- `ingredients` y `allergens`, si se envían, reemplazan la lista completa. Los alérgenos son un
+  catálogo global por nombre: uno nuevo se agrega y uno existente se reutiliza sin distinguir
+  mayúsculas.
+- `imageUrl` recibe una URL http(s). La subida de archivos (S3) es de la Fase 8.
+- `stock` es un valor absoluto, editado bajo bloqueo de fila. El descuento por pedido es del
+  checkout (Fase 5).
 
 ## Requisitos
 
@@ -135,8 +172,16 @@ desarrollo y obligatorias con `NODE_ENV=production`.
   `npm run migration:generate -- src/database/migrations/<Nombre>` → **revisar** el SQL generado
   contra [`docs/database/schema.sql`](docs/database/schema.sql) (nombres, tipos, CHECK, índices
   parciales, FK). Si hay que ajustar el código generado, se comenta por qué.
-- Lo que TypeORM no genera (extensiones, funciones, triggers) va en migraciones TypeScript escritas
-  a mano con `queryRunner.query`, siempre con `down`.
+- Cada contexto tiene hasta tres tipos de migración, en este orden:
+  1. **Generada** (`<Contexto>Schema`): crea la estructura (tablas, CHECK, índices, FK) desde las
+     entidades.
+  2. **A mano** (`<Contexto>Triggers`): lo que TypeORM no genera (extensiones, funciones,
+     triggers), con `queryRunner.query` y siempre con `down`.
+  3. **De datos** (`Reference<Algo>`): los datos de referencia de la plataforma (schema.sql §14).
+     Corren en todos los ambientes, son idempotentes (`ON CONFLICT DO NOTHING`) y su `down`
+     borra exactamente lo que insertaron. Si hay filas que los referencian, la FK impide el `down`.
+- Los datos de referencia de tablas de fases futuras (`commission_rule`, `delivery_fee_tier`,
+  `platform_payment_method`) llegan con la migración de datos de la fase que crea su tabla.
 - `schema.sql` ya no se ejecuta: es el documento de diseño. Nunca se edita una migración ya
   aplicada; se crea otra.
 - Los comandos de migración fuera de Docker leen `DATABASE_URL` del `.env`: créalo antes con
@@ -145,19 +190,31 @@ desarrollo y obligatorias con `NODE_ENV=production`.
   fallan si las entidades y las migraciones no coinciden. La e2e verifica además que el `down` de
   todas las migraciones deja la base vacía.
 
-| Migración                           | Origen   | Contenido                                                                 |
-| ----------------------------------- | -------- | ------------------------------------------------------------------------- |
-| `1798070400000-DatabaseFoundations` | a mano   | Extensión `citext` y función `fn_set_updated_at()`                        |
-| `1798116404111-IdentitySchema`      | generada | `app_user`, `user_identity`, `auth_refresh_token`, `password_reset_token` |
-| `1798116500000-IdentityTriggers`    | a mano   | Trigger `trg_app_user_updated_at`                                         |
-| `1798117394022-RestaurantsSchema`   | generada | `city`, `restaurant`, `restaurant_service`, `service_schedule`            |
-| `1798117500000-RestaurantsTriggers` | a mano   | Triggers `trg_<tabla>_updated_at` de esas cuatro tablas                   |
+| Migración                                 | Origen   | Contenido                                                                                                               |
+| ----------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `1798070400000-DatabaseFoundations`       | a mano   | Extensión `citext` y función `fn_set_updated_at()`                                                                      |
+| `1798116404111-IdentitySchema`            | generada | `app_user`, `user_identity`, `auth_refresh_token`, `password_reset_token`                                               |
+| `1798116500000-IdentityTriggers`          | a mano   | Trigger `trg_app_user_updated_at`                                                                                       |
+| `1798117394022-RestaurantsSchema`         | generada | `city`, `restaurant`, `restaurant_service`, `service_schedule`                                                          |
+| `1798117500000-RestaurantsTriggers`       | a mano   | Triggers `trg_<tabla>_updated_at` de esas cuatro tablas                                                                 |
+| `1798117600000-ReferenceCities`           | de datos | Armenia, Pereira y Manizales (ids fijos)                                                                                |
+| `1798126667524-CatalogSchema`             | generada | `allergen`, `product`, `product_ingredient`, `product_allergen`, `promotion`, `menu_option_group`, `custom_menu_option` |
+| `1798126700000-CatalogTriggers`           | a mano   | Triggers `trg_<tabla>_updated_at` de `product`, `promotion` y `custom_menu_option`                                      |
+| `1798126800000-ReferenceMenuOptionGroups` | de datos | Los 23 grupos del menú al gusto (`groupsByService` del frontend)                                                        |
 
-Seeds: `npm run seed` solo inserta en tablas que ya existen: hoy, los usuarios de demostración, las
-3 ciudades, los 6 restaurantes (con sus dueños `restaurante@…` y `restaurante2…6@corrientazo.demo`)
-y sus servicios y franjas. Es idempotente y no sobrescribe lo editado: las franjas de un servicio
-solo se siembran al crearlo. Los datos de fases futuras están en `demo-data.ts` y
-`pending-phase-seeds.ts`, sin ejecutarse.
+Seeds: `npm run seed` siembra **solo datos de demostración**, nunca de referencia (esos están en
+las migraciones de datos). Solo inserta en tablas que ya existen. Hoy siembra:
+
+- los usuarios de demostración;
+- los 6 restaurantes, con sus dueños `restaurante@…` y `restaurante2…6@corrientazo.demo`, y sus
+  servicios y franjas;
+- los 24 productos, con sus ingredientes y alérgenos;
+- las 2 promociones independientes de Cocina de Doña María;
+- sus 20 opciones del menú al gusto.
+
+Es idempotente y no sobrescribe lo editado: las franjas de un servicio solo se siembran al crearlo,
+y los ingredientes y alérgenos, al crear el producto. Los datos de fases futuras (domiciliarios)
+están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
 
 ## Estructura
 
@@ -177,14 +234,14 @@ solo se siembran al crearlo. Los datos de fases futuras están en `demo-data.ts`
 │   │   ├── logging/        # pino con id por petición (X-Request-Id)
 │   │   ├── mail/           # Puerto MailService y adaptador de desarrollo
 │   │   ├── pagination/     # PageQueryDto (limit/offset) y forma de página
-│   │   ├── time/           # Hora de Bogotá (día de la semana y minuto del día)
+│   │   ├── time/           # Hora y fecha de Bogotá (día, minuto del día, AAAA-MM-DD)
 │   │   └── validation/     # ValidationPipe global con mensajes en español
 │   ├── database/
 │   │   ├── data-source.ts  # DataSource del CLI de TypeORM
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 

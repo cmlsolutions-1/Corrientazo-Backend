@@ -30,7 +30,7 @@ proveedores, WhatsApp, cupones de restaurante y aplicación de la capacidad por 
 | Framework | NestJS 12 (módulos por contexto de dominio) |
 | ORM | TypeORM 1.1 + `SnakeNamingStrategy` propia (`typeorm-naming-strategies` solo soporta 0.x) |
 | BD | PostgreSQL 16 (≥ 15 requerido) |
-| Migraciones | **Fuente de verdad: las entidades TypeORM**, cada una en el módulo de su contexto. Las migraciones se generan con `npm run migration:generate` y se revisan contra `docs/database/schema.sql` (que queda como documento de diseño y referencia exacta; no se lee en tiempo de ejecución). Lo que TypeORM no genera (extensiones, funciones, triggers) va en migraciones TypeScript escritas a mano con `queryRunner.query` y su `down`, solo cuando la fase lo necesita. La deriva entidades ↔ migraciones se verifica con `npm run migration:check` y en la e2e `database.e2e-spec.ts`. Las tablas se crean fase a fase. **`synchronize: false` siempre** |
+| Migraciones | **Fuente de verdad: las entidades TypeORM**, cada una en el módulo de su contexto. Las migraciones se generan con `npm run migration:generate` y se revisan contra `docs/database/schema.sql` (que queda como documento de diseño y referencia exacta; no se lee en tiempo de ejecución). Por contexto hay hasta tres migraciones: la **generada** crea la estructura; la **escrita a mano** agrega lo que TypeORM no genera (extensiones, funciones, triggers) con `queryRunner.query` y su `down`; la **de datos** (`Reference<Algo>`) carga los datos de referencia de `schema.sql` §14, corre en todos los ambientes, es idempotente y su `down` borra exactamente lo que insertó. Los datos de referencia de una tabla llegan en la fase que la crea. Los seeds (`npm run seed`) solo siembran datos de demostración. La deriva entidades ↔ migraciones se verifica con `npm run migration:check` y en la e2e `database.e2e-spec.ts`. Las tablas se crean fase a fase. **`synchronize: false` siempre** |
 | Validación | `class-validator` + `class-transformer` (DTOs), `ValidationPipe` global con `whitelist` y `forbidNonWhitelisted` |
 | Auth | `@nestjs/jwt` + guard propio (`JwtAuthGuard` global con `@Public()`, `@Roles()`, `@CurrentUser()`); access de 15 min + refresh opaco rotativo en `auth_refresh_token`; `google-auth-library` para el ID token; `@nestjs/throttler` en login y forgot |
 | Hash | argon2id |
@@ -139,17 +139,24 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
 - [x] `AvailabilityService.check(restaurantId, mealServices[], at)` en `America/Bogota`
       (equivalente a `serviceAvailability`), con pruebas de bordes (cambio de día, fin de franja inclusivo).
 - [x] `GET /restaurants/:id/availability` (para "Disponible ahora / Fuera de horario").
-- [x] Tablas `city`, `restaurant`, `restaurant_service`, `service_schedule` (migración generada) y triggers `updated_at`; seeds de ciudades, restaurantes (con dueños de r3 a r6), servicios y franjas.
+- [x] Tablas `city`, `restaurant`, `restaurant_service`, `service_schedule` (migración generada) y triggers `updated_at`; seeds de restaurantes (con dueños de r3 a r6), servicios y franjas. (Las ciudades pasaron en la Fase 3 a la migración de datos `ReferenceCities`.)
 - [ ] Calificación del catálogo (`v_restaurant_rating`): depende de las reseñas (Fase 8).
 
 ### Fase 3 · Catálogo y oferta (L)
-- [ ] Público: `GET /products?cityId=&mealService=&type=&q=` (solo restaurantes y productos
-      activos y no agotados), `GET /products/:id` (con alérgenos, ingredientes, promoción vigente y reseñas).
-- [ ] Restaurante: CRUD de productos (`meal_service` + `product_type`, decisión 2), agotar u ocultar, inventario, ingredientes y alérgenos.
-- [ ] Promociones: ligada a producto (máximo una) e independiente; pausar o activar; vigencia.
+- [x] Público: `GET /products?cityId=&mealService=&type=&q=&limit=&offset=` (solo restaurantes y productos
+      activos y no agotados), `GET /products/:id` (con alérgenos, ingredientes y promoción vigente).
+- [ ] Reseñas en el detalle del producto: dependen de las reseñas (Fase 8).
+- [x] Restaurante: CRUD de productos (`meal_service` + `product_type`, decisión 2), agotar u ocultar, inventario, ingredientes y alérgenos.
+      Sin `DELETE` (ADR-19): se oculta.
+- [x] Promociones: ligada a producto (máximo una) e independiente; pausar o activar; vigencia.
       `GET /promotions/current?cityId=` para "Promociones para hoy".
-- [ ] Menú al gusto: `GET /menu-option-groups`, CRUD de `custom_menu_option`, activar o desactivar.
-- [ ] `PricingService.currentUnitPrice(product)` (promoción vigente ligada o precio base).
+- [x] Menú al gusto: `GET /menu-option-groups`, CRUD de `custom_menu_option`, activar o desactivar.
+- [x] `PricingService.currentUnitPrice(product, at)` (promoción vigente ligada o precio base; vigencia por fecha de Bogotá).
+- [x] Tablas `allergen`, `product`, `product_ingredient`, `product_allergen`, `promotion`,
+      `menu_option_group`, `custom_menu_option` (migración generada), triggers `updated_at` y migraciones
+      de datos `ReferenceCities` y `ReferenceMenuOptionGroups`; seeds de productos, promociones y opciones.
+- [ ] Opciones del menú al gusto visibles para el cliente (constructor del carrito): con el carrito (Fase 4).
+- [ ] Subida de imágenes a S3: Fase 8 (hoy `imageUrl` recibe una URL).
 
 ### Fase 4 · Cuenta del cliente y carrito (M)
 - [ ] Direcciones: CRUD con ciudad del catálogo, una principal, **geocodificación** (ver D-3).

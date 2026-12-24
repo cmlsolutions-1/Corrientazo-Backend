@@ -1,27 +1,14 @@
 import type { EntityManager } from 'typeorm'
 import {
   DEFAULT_RESTAURANT_COMMISSION_PCT,
-  demoCities,
   demoRestaurants,
   demoServiceSchedules,
 } from './demo-data.js'
 import { demoId } from './demo-id.js'
 import { insertReturningCount as insert } from './insert-returning-count.js'
 
-/** Seeds de la Fase 2: ciudades, restaurantes, servicios y franjas. */
-
-export async function seedCities(manager: EntityManager): Promise<number> {
-  let inserted = 0
-  for (const city of demoCities) {
-    inserted += await insert(
-      manager,
-      `INSERT INTO city (id, name, department) VALUES ($1, $2, $3)
-       ON CONFLICT DO NOTHING RETURNING id`,
-      [demoId(city.key), city.name, city.department],
-    )
-  }
-  return inserted
-}
+/** Seeds de la Fase 2: restaurantes, servicios y franjas. Las ciudades son datos de referencia
+ * (migración ReferenceCities), no de demostración. */
 
 /** Id de cada ciudad por nombre (las ciudades de demostración tienen nombres únicos). */
 export async function loadCityIds(manager: EntityManager): Promise<Map<string, string>> {
@@ -31,7 +18,7 @@ export async function loadCityIds(manager: EntityManager): Promise<Map<string, s
 
 export const cityOf = (cityIds: Map<string, string>, name: string): string => {
   const id = cityIds.get(name)
-  if (!id) throw new Error(`La ciudad "${name}" no existe: ¿se sembraron las ciudades?`)
+  if (!id) throw new Error(`La ciudad "${name}" no existe: ¿se aplicaron las migraciones?`)
   return id
 }
 

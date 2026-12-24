@@ -54,13 +54,6 @@ export const demoUsers: DemoUser[] = [
   { key: 'u-admin', email: 'admin@corrientazo.demo', fullName: 'Santiago Admin', role: 'SUPERADMIN' },
 ]
 
-/** Ciudades de `schema.sql` §14 (datos de referencia, tomados del selector del frontend). */
-export const demoCities: Array<{ key: string; name: string; department: string }> = [
-  { key: 'city-armenia', name: 'Armenia', department: 'Quindío' },
-  { key: 'city-pereira', name: 'Pereira', department: 'Risaralda' },
-  { key: 'city-manizales', name: 'Manizales', department: 'Caldas' },
-]
-
 export interface DemoRestaurant {
   key: string
   ownerKey: string
@@ -269,6 +262,104 @@ export const demoProducts: DemoProduct[] = productRows.map(
     // El frontend separa "qué incluye" solo por ", "; se conserva igual.
     ingredients: includes.split(', '),
     allergens: i % 3 === 0 ? ['Huevo'] : [],
+  }),
+)
+
+export interface DemoPromotion {
+  key: string
+  restaurantKey: string
+  name: string
+  description: string
+  imageUrl: string
+  mealService: MealService
+  originalPrice: bigint
+  promoPrice: bigint
+  startsOn: string
+  endsOn: string
+}
+
+/** `promotions` del frontend: dos promociones independientes de r1 (sin producto ligado). */
+export const demoPromotions: DemoPromotion[] = [
+  {
+    key: 'promo-r1-1',
+    restaurantKey: 'r1',
+    name: 'Desayuno para dos',
+    description: 'Arma dos desayunos al gusto y recibe dos cafés de la casa.',
+    imageUrl: photo('photo-1533089860892-a7c6f0a88666'),
+    mealService: 'BREAKFAST',
+    originalPrice: 26000n,
+    promoPrice: 21900n,
+    startsOn: '2026-01-01',
+    endsOn: '2027-12-31',
+  },
+  {
+    key: 'promo-r1-2',
+    restaurantKey: 'r1',
+    name: 'Almuerzo casero del día',
+    description: 'Plato del día, sopa pequeña y bebida con precio especial.',
+    imageUrl: photo('photo-1547592180-85f173990554'),
+    mealService: 'LUNCH',
+    originalPrice: 19000n,
+    promoPrice: 15900n,
+    startsOn: '2026-01-01',
+    endsOn: '2027-12-31',
+  },
+]
+
+export interface DemoCustomMenuOption {
+  key: string
+  restaurantKey: string
+  mealService: MealService
+  /** Nombre del grupo de referencia (`menu_option_group`). */
+  group: string
+  name: string
+  description: string
+  price: bigint
+}
+
+type CustomMenuRow = [
+  key: string,
+  mealService: MealService,
+  group: string,
+  name: string,
+  description: string,
+  price: number,
+]
+
+// [id, servicio, grupo, nombre, descripción, precio] (customMenuRows del frontend; todas de r1)
+// prettier-ignore
+const customMenuRows: CustomMenuRow[] = [
+  ['custom-r1-1', 'BREAKFAST', 'Base', 'Arepa asada', 'Arepa de maíz recién asada', 2500],
+  ['custom-r1-2', 'BREAKFAST', 'Base', 'Tostada', 'Pan tostado con mantequilla', 2800],
+  ['custom-r1-3', 'BREAKFAST', 'Huevos', 'Huevos rancheros', 'Huevos con tomate, cebolla y salsa de la casa', 6500],
+  ['custom-r1-4', 'BREAKFAST', 'Huevos', 'Huevos fritos', 'Dos huevos fritos al punto', 5000],
+  ['custom-r1-5', 'BREAKFAST', 'Huevos', 'Huevos cocinados', 'Dos huevos cocidos', 4500],
+  ['custom-r1-6', 'BREAKFAST', 'Huevos', 'Huevos pericos', 'Dos huevos con tomate y cebolla', 5500],
+  ['custom-r1-7', 'BREAKFAST', 'Acompañamiento', 'Pan o galletas', 'Porción individual', 2000],
+  ['custom-r1-8', 'BREAKFAST', 'Bebida', 'Chocolate', 'Chocolate caliente', 3500],
+  ['custom-r1-9', 'BREAKFAST', 'Bebida', 'Café negro', 'Café de origen local', 2500],
+  ['custom-r1-10', 'BREAKFAST', 'Bebida', 'Café con leche', 'Café con leche caliente', 3200],
+  ['custom-r1-11', 'LUNCH', 'Base', 'Arroz blanco', 'Porción de arroz del día', 3000],
+  ['custom-r1-12', 'LUNCH', 'Proteína', 'Pollo guisado', 'Porción de pollo en salsa casera', 8500],
+  ['custom-r1-13', 'LUNCH', 'Proteína', 'Carne molida', 'Carne sazonada de la casa', 9000],
+  ['custom-r1-14', 'LUNCH', 'Acompañamiento', 'Ensalada fresca', 'Verduras frescas y vinagreta', 3500],
+  ['custom-r1-15', 'LUNCH', 'Acompañamiento', 'Maduro', 'Tajada de plátano maduro', 2500],
+  ['custom-r1-16', 'LUNCH', 'Bebida', 'Jugo del día', 'Vaso de jugo natural', 3500],
+  ['custom-r1-17', 'DINNER', 'Base', 'Arroz', 'Porción ligera de arroz', 3000],
+  ['custom-r1-18', 'DINNER', 'Proteína', 'Pollo a la plancha', 'Filete de pollo', 9500],
+  ['custom-r1-19', 'DINNER', 'Acompañamiento', 'Papas criollas', 'Porción de papas doradas', 4500],
+  ['custom-r1-20', 'DINNER', 'Bebida', 'Limonada', 'Limonada natural', 3500],
+]
+
+export const demoCustomMenuOptions: DemoCustomMenuOption[] = customMenuRows.map(
+  ([key, mealService, group, name, description, price]) => ({
+    key,
+    restaurantKey: 'r1',
+    mealService,
+    group,
+    name,
+    description,
+    price: BigInt(price),
   }),
 )
 

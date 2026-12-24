@@ -36,3 +36,13 @@ export function minuteOfDay(time: string): number {
 
 /** `HH:MM:SS` (PostgreSQL) → `HH:MM`. */
 export const toHourMinute = (time: string): string => time.slice(0, 5)
+
+const dateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: BOGOTA_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+/** Fecha calendario en Bogotá (`YYYY-MM-DD`). */
+export const bogotaDate = (at: Date): string => dateFormatter.format(at)

@@ -1,5 +1,11 @@
 import type { DataSource } from 'typeorm'
-import { demoRestaurants, demoUsers } from '../src/database/seeds/demo-data.js'
+import {
+  demoCustomMenuOptions,
+  demoProducts,
+  demoPromotions,
+  demoRestaurants,
+  demoUsers,
+} from '../src/database/seeds/demo-data.js'
 import { seedDemoData } from '../src/database/seeds/seed-demo-data.js'
 import {
   createTestDatabase,
@@ -7,12 +13,19 @@ import {
   type TestDatabase,
 } from './support/test-database.js'
 
-/** Tablas creadas hasta la Fase 2 (territorio y restaurantes). Crece fase a fase. */
+/** Tablas creadas hasta la Fase 3 (catálogo). Crece fase a fase. */
 const EXPECTED_TABLES = [
+  'allergen',
   'app_user',
   'auth_refresh_token',
   'city',
+  'custom_menu_option',
+  'menu_option_group',
   'password_reset_token',
+  'product',
+  'product_allergen',
+  'product_ingredient',
+  'promotion',
   'restaurant',
   'restaurant_service',
   'service_schedule',
@@ -23,6 +36,9 @@ const EXPECTED_TABLES = [
 const UPDATED_AT_TABLES = [
   'app_user',
   'city',
+  'custom_menu_option',
+  'product',
+  'promotion',
   'restaurant',
   'restaurant_service',
   'service_schedule',
@@ -76,6 +92,29 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(pending.upQueries.map((query) => query.query)).toEqual([])
   })
 
+  it('las migraciones de datos cargan los datos de referencia de schema.sql §14', async () => {
+    const { dataSource } = database
+    const cities = await dataSource.query<Array<{ name: string; department: string }>>(
+      'SELECT name, department FROM city ORDER BY name',
+    )
+    expect(cities).toEqual([
+      { name: 'Armenia', department: 'Quindío' },
+      { name: 'Manizales', department: 'Caldas' },
+      { name: 'Pereira', department: 'Risaralda' },
+    ])
+    const groups = await dataSource.query<Array<{ meal_service: string; n: string }>>(
+      'SELECT meal_service, count(*) AS n FROM menu_option_group GROUP BY meal_service ORDER BY 1',
+    )
+    expect(groups).toEqual([
+      { meal_service: 'BREAKFAST', n: '6' },
+      { meal_service: 'DINNER', n: '8' },
+      { meal_service: 'LUNCH', n: '9' },
+    ])
+    // Sin datos de demostración: el seed no los siembra aquí.
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM restaurant')).toBe(0)
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM allergen')).toBe(0)
+  })
+
   it('las restricciones de schema.sql existen en la BD', async () => {
     const { dataSource } = database
     const constraints = await dataSource.query<Array<{ conname: string }>>(
@@ -119,6 +158,34 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         'ck_service_schedule_range',
         'uq_service_schedule_day',
         'service_schedule_restaurant_service_id_fkey',
+        'uq_allergen_name',
+        'ck_product_name',
+        'ck_product_meal_service',
+        'ck_product_type',
+        'ck_product_price',
+        'ck_product_stock',
+        'ck_product_prep_minutes',
+        'uq_product_id_restaurant',
+        'product_restaurant_id_fkey',
+        'pk_product_ingredient',
+        'ck_product_ingredient_order',
+        'product_ingredient_product_id_fkey',
+        'pk_product_allergen',
+        'product_allergen_product_id_fkey',
+        'product_allergen_allergen_id_fkey',
+        'ck_promotion_name',
+        'ck_promotion_price',
+        'ck_promotion_dates',
+        'ck_promotion_meal',
+        'ck_promotion_kind',
+        'promotion_restaurant_id_fkey',
+        'fk_promotion_product',
+        'ck_menu_option_group_meal',
+        'uq_menu_option_group',
+        'ck_custom_menu_option_name',
+        'ck_custom_menu_option_price',
+        'custom_menu_option_restaurant_id_fkey',
+        'custom_menu_option_option_group_id_fkey',
       ]),
     )
   })
@@ -138,26 +205,66 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     await dataSource.query(`DELETE FROM app_user WHERE email = 't@example.com'`)
   })
 
-  it('los seeds siembran usuarios, ciudades, restaurantes y horarios, y son idempotentes', async () => {
+  it('los seeds siembran usuarios, restaurantes, horarios y catálogo, y son idempotentes', async () => {
     const { dataSource } = database
-    const fastHasher = (plain: string) => Promise.resolve(`$argon2id$test$${plain.length}`)
+    const fastHasher = (plain: string) => Promise.resolve(`$argon2id$test${plain.length}`)
 
     // 6 restaurantes × 3 servicios; franjas: desayuno 6 días + almuerzo 7 + cena 6 = 19 por restaurante.
     expect(await seedDemoData(dataSource, fastHasher)).toEqual({
       users: demoUsers.length,
-      cities: 3,
       restaurants: demoRestaurants.length,
       services: demoRestaurants.length * 3,
       schedules: demoRestaurants.length * 19,
+      products: demoProducts.length,
+      promotions: demoPromotions.length,
+      customMenuOptions: demoCustomMenuOptions.length,
     })
     expect(await seedDemoData(dataSource, fastHasher)).toEqual({
       users: 0,
-      cities: 0,
       restaurants: 0,
       services: 0,
       schedules: 0,
+      products: 0,
+      promotions: 0,
+      customMenuOptions: 0,
     })
     expect(await count(dataSource, 'SELECT count(*) AS n FROM app_user')).toBe(demoUsers.length)
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(3)
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM product_ingredient')).toBe(
+      demoProducts.reduce((sum, product) => sum + product.ingredients.length, 0),
+    )
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM product_allergen')).toBe(
+      demoProducts.reduce((sum, product) => sum + product.allergens.length, 0),
+    )
+  })
+
+  it('el catálogo respeta los CHECK de schema.sql', async () => {
+    const { dataSource } = database
+    const restaurantId = `(SELECT id FROM restaurant WHERE slug = 'cocina-dona-maria')`
+    await expect(
+      dataSource.query(
+        `INSERT INTO product (restaurant_id, name, meal_service, product_type, price)
+         VALUES (${restaurantId}, 'X', 'LUNCH', 'DISH', 0)`,
+      ),
+    ).rejects.toMatchObject({ driverError: { code: '23514', constraint: 'ck_product_price' } })
+    await expect(
+      dataSource.query(
+        `INSERT INTO promotion (restaurant_id, name, promo_price, starts_on, ends_on)
+         VALUES (${restaurantId}, 'Sin datos', 1000, '2026-01-01', '2026-01-02')`,
+      ),
+    ).rejects.toMatchObject({ driverError: { code: '23514', constraint: 'ck_promotion_kind' } })
+  })
+
+  it('una promoción ligada no puede apuntar al producto de otro restaurante (fk_promotion_product)', async () => {
+    const { dataSource } = database
+    await expect(
+      dataSource.query(
+        `INSERT INTO promotion (restaurant_id, product_id, name, promo_price, starts_on, ends_on)
+         SELECT r.id, p.id, 'Cruzada', 1000, '2026-01-01', '2026-01-02'
+         FROM restaurant r, product p
+         WHERE r.slug = 'cocina-dona-maria' AND p.restaurant_id <> r.id LIMIT 1`,
+      ),
+    ).rejects.toMatchObject({ driverError: { code: '23503', constraint: 'fk_promotion_product' } })
   })
 
   it('el re-seed respeta las franjas que el restaurante cambió', async () => {
@@ -195,9 +302,28 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(admin.password_hash).toMatch(/^\$argon2id\$/)
   })
 
+  it('el down de una migración de datos no borra datos de referencia en uso', async () => {
+    // Hay opciones del menú sembradas que usan los grupos: la FK frena el DELETE y la migración
+    // se revierte entera (transacción por migración).
+    await expect(database.dataSource.undoLastMigration()).rejects.toMatchObject({
+      driverError: { code: '23503' },
+    })
+    expect(await count(database.dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(23)
+  })
+
   it('el down de todas las migraciones deja la base de datos limpia', async () => {
     const { dataSource } = database
-    for (let i = 0; i < projectMigrations.length; i++) await dataSource.undoLastMigration()
+    // Sin datos de demostración (TRUNCATE en cascada desde los usuarios), como en una BD nueva.
+    await dataSource.query('TRUNCATE app_user CASCADE')
+
+    const undo = async (times: number) => {
+      for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
+    }
+    await undo(1) // ReferenceMenuOptionGroups
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
+    await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
+    await undo(projectMigrations.length - 4)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

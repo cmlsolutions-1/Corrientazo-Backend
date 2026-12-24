@@ -3,7 +3,8 @@ import type { DataSource, EntityManager } from 'typeorm'
 import { DEMO_PASSWORD, demoUsers } from './demo-data.js'
 import { demoId } from './demo-id.js'
 import { insertReturningCount } from './insert-returning-count.js'
-import { loadCityIds, seedCities, seedRestaurants, seedServices } from './seed-restaurants.js'
+import { seedCustomMenuOptions, seedProducts, seedPromotions } from './seed-catalog.js'
+import { loadCityIds, seedRestaurants, seedServices } from './seed-restaurants.js'
 
 export type PasswordHasher = (plain: string) => Promise<string>
 
@@ -13,10 +14,12 @@ export const argon2Hasher: PasswordHasher = (plain) => hash(plain, { type: argon
 /** Filas nuevas por tabla. Crece fase a fase, a medida que existen las tablas. */
 export interface SeedSummary {
   users: number
-  cities: number
   restaurants: number
   services: number
   schedules: number
+  products: number
+  promotions: number
+  customMenuOptions: number
 }
 
 /**
@@ -31,11 +34,14 @@ export async function seedDemoData(
   return dataSource.transaction(async (manager) => {
     // Fase 1 (identidad).
     const users = await seedUsers(manager, hashPassword)
-    // Fase 2 (territorio y restaurantes). Las fases siguientes agregan aquí sus seeds
-    // (pending-phase-seeds.ts).
-    const cities = await seedCities(manager)
+    // Fase 2 (restaurantes; las ciudades son datos de referencia de las migraciones).
     const restaurants = await seedRestaurants(manager, await loadCityIds(manager))
-    return { users, cities, restaurants, ...(await seedServices(manager)) }
+    const { services, schedules } = await seedServices(manager)
+    // Fase 3 (catálogo). Las fases siguientes agregan aquí sus seeds (pending-phase-seeds.ts).
+    const products = await seedProducts(manager)
+    const promotions = await seedPromotions(manager)
+    const customMenuOptions = await seedCustomMenuOptions(manager)
+    return { users, restaurants, services, schedules, products, promotions, customMenuOptions }
   })
 }
 
