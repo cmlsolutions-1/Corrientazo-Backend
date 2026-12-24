@@ -130,15 +130,17 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
 
 **Aceptación:** pruebas e2e de los flujos del `Login` del frontend, incluidos los mensajes de error.
 
-### Fase 2 · Territorio, restaurantes y horarios (M)
-- [ ] `GET /cities`.
-- [ ] `GET /restaurants?cityId=` (público, sin dirección operativa), `GET /restaurants/:slug`.
-- [ ] Restaurante: `GET/PATCH /restaurant/me` (perfil y reglas de programación).
-- [ ] `GET/PUT /restaurant/me/services`: servicios y franjas por día (decisión 7), con
+### Fase 2 · Territorio, restaurantes y horarios (M) · **terminada**
+- [x] `GET /cities`.
+- [x] `GET /restaurants?cityId=` (público, sin dirección operativa), `GET /restaurants/:slug`.
+- [x] Restaurante: `GET/PATCH /restaurant/me` (perfil y reglas de programación).
+- [x] `GET/PUT /restaurant/me/services`: servicios y franjas por día (decisión 7), con
       validación de inicio < fin y al menos un día si está activo.
-- [ ] `AvailabilityService.check(restaurantId, mealServices[], at)` en `America/Bogota`
+- [x] `AvailabilityService.check(restaurantId, mealServices[], at)` en `America/Bogota`
       (equivalente a `serviceAvailability`), con pruebas de bordes (cambio de día, fin de franja inclusivo).
-- [ ] `GET /restaurants/:id/availability` (para "Disponible ahora / Fuera de horario").
+- [x] `GET /restaurants/:id/availability` (para "Disponible ahora / Fuera de horario").
+- [x] Tablas `city`, `restaurant`, `restaurant_service`, `service_schedule` (migración generada) y triggers `updated_at`; seeds de ciudades, restaurantes (con dueños de r3 a r6), servicios y franjas.
+- [ ] Calificación del catálogo (`v_restaurant_rating`): depende de las reseñas (Fase 8).
 
 ### Fase 3 · Catálogo y oferta (L)
 - [ ] Público: `GET /products?cityId=&mealService=&type=&q=` (solo restaurantes y productos

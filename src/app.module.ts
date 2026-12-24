@@ -11,6 +11,8 @@ import { type Env, parseEnv } from './config/env.schema.js'
 import { buildDataSourceOptions } from './database/database.options.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { IdentityModule } from './modules/identity/identity.module.js'
+import { RestaurantsModule } from './modules/restaurants/restaurants.module.js'
+import { TerritoryModule } from './modules/territory/territory.module.js'
 
 @Module({
   imports: [
@@ -41,6 +43,8 @@ import { IdentityModule } from './modules/identity/identity.module.js'
     }),
     HealthModule,
     IdentityModule,
+    TerritoryModule,
+    RestaurantsModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

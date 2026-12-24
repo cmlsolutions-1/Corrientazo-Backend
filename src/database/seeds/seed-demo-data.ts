@@ -2,6 +2,8 @@ import { argon2id, hash } from 'argon2'
 import type { DataSource, EntityManager } from 'typeorm'
 import { DEMO_PASSWORD, demoUsers } from './demo-data.js'
 import { demoId } from './demo-id.js'
+import { insertReturningCount } from './insert-returning-count.js'
+import { loadCityIds, seedCities, seedRestaurants, seedServices } from './seed-restaurants.js'
 
 export type PasswordHasher = (plain: string) => Promise<string>
 
@@ -11,6 +13,10 @@ export const argon2Hasher: PasswordHasher = (plain) => hash(plain, { type: argon
 /** Filas nuevas por tabla. Crece fase a fase, a medida que existen las tablas. */
 export interface SeedSummary {
   users: number
+  cities: number
+  restaurants: number
+  services: number
+  schedules: number
 }
 
 /**
@@ -22,20 +28,15 @@ export async function seedDemoData(
   dataSource: DataSource,
   hashPassword: PasswordHasher = argon2Hasher,
 ): Promise<SeedSummary> {
-  return dataSource.transaction(async (manager) => ({
-    // Fase 1 (identidad). Las fases siguientes agregan aquí sus seeds (pending-phase-seeds.ts).
-    users: await seedUsers(manager, hashPassword),
-  }))
-}
-
-/** Ejecuta un INSERT … RETURNING y devuelve cuántas filas insertó (0 si ya existían). */
-export async function insertReturningCount(
-  manager: EntityManager,
-  sql: string,
-  params: unknown[],
-): Promise<number> {
-  const rows: unknown[] = await manager.query(sql, params)
-  return rows.length
+  return dataSource.transaction(async (manager) => {
+    // Fase 1 (identidad).
+    const users = await seedUsers(manager, hashPassword)
+    // Fase 2 (territorio y restaurantes). Las fases siguientes agregan aquí sus seeds
+    // (pending-phase-seeds.ts).
+    const cities = await seedCities(manager)
+    const restaurants = await seedRestaurants(manager, await loadCityIds(manager))
+    return { users, cities, restaurants, ...(await seedServices(manager)) }
+  })
 }
 
 async function seedUsers(manager: EntityManager, hashPassword: PasswordHasher): Promise<number> {

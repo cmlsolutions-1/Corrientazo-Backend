@@ -54,6 +54,13 @@ export const demoUsers: DemoUser[] = [
   { key: 'u-admin', email: 'admin@corrientazo.demo', fullName: 'Santiago Admin', role: 'SUPERADMIN' },
 ]
 
+/** Ciudades de `schema.sql` §14 (datos de referencia, tomados del selector del frontend). */
+export const demoCities: Array<{ key: string; name: string; department: string }> = [
+  { key: 'city-armenia', name: 'Armenia', department: 'Quindío' },
+  { key: 'city-pereira', name: 'Pereira', department: 'Risaralda' },
+  { key: 'city-manizales', name: 'Manizales', department: 'Caldas' },
+]
+
 export interface DemoRestaurant {
   key: string
   ownerKey: string
