@@ -3,6 +3,8 @@ import { buildDataSourceOptions } from '../src/database/database.options.js'
 import { ReferenceMenuOptionGroups1798126800000 } from '../src/database/migrations/1798126800000-ReferenceMenuOptionGroups.js'
 import {
   demoAddresses,
+  demoCourierCompanies,
+  demoCouriers,
   demoCustomMenuOptions,
   demoProducts,
   demoPromotions,
@@ -16,7 +18,7 @@ import {
   type TestDatabase,
 } from './support/test-database.js'
 
-/** Tablas creadas hasta la Fase 5 (checkout y pedidos). Crece fase a fase. */
+/** Tablas creadas hasta la Fase 6 (logística). Crece fase a fase. */
 const EXPECTED_TABLES = [
   'allergen',
   'app_user',
@@ -27,9 +29,13 @@ const EXPECTED_TABLES = [
   'checkout',
   'city',
   'commission_rule',
+  'courier',
+  'courier_company',
+  'courier_incident',
   'custom_menu_option',
   'customer_address',
   'customer_order',
+  'delivery',
   'delivery_fee_tier',
   'menu_option_group',
   'order_event',
@@ -57,9 +63,12 @@ const UPDATED_AT_TABLES = [
   'cart',
   'cart_item',
   'city',
+  'courier',
+  'courier_company',
   'custom_menu_option',
   'customer_address',
   'customer_order',
+  'delivery',
   'delivery_fee_tier',
   'platform_payment_method',
   'platform_promotion',
@@ -109,6 +118,8 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       [
         ...UPDATED_AT_TABLES.map((table) => `trg_${table}_updated_at`),
         ...INSERT_ONLY_TABLES.map((table) => `trg_${table}_immutable`),
+        'trg_courier_availability_guard',
+        'trg_courier_incident_goes_offline',
       ].sort(),
     )
     expect(
@@ -323,6 +334,36 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         'ck_order_event_type',
         'ck_order_event_status_change',
         'order_event_order_id_fkey',
+        'uq_courier_company_name',
+        'uq_courier_user',
+        'fk_courier_user',
+        'ck_courier_user_role',
+        'ck_courier_commission',
+        'ck_courier_location_fields',
+        'ck_courier_location',
+        'ck_courier_vehicle',
+        'courier_company_id_fkey',
+        'courier_city_id_fkey',
+        'ck_courier_incident_type',
+        'ck_courier_incident_note',
+        'ck_courier_incident_resolved',
+        'ck_courier_incident_dates',
+        'delivery_order_id_fkey',
+        'delivery_courier_id_fkey',
+        'ck_delivery_assignment_status',
+        'ck_delivery_assignment',
+        'ck_delivery_accepted',
+        'ck_delivery_qr_format',
+        'ck_delivery_pickup',
+        'ck_delivery_delivered',
+        'ck_delivery_reviewed',
+        'ck_delivery_reviewer',
+        'ck_delivery_coords',
+        'ck_delivery_distance',
+        'ck_delivery_failure_reason',
+        'ck_delivery_failure',
+        'ck_delivery_failure_resolved',
+        'ck_delivery_failure_resolver',
       ]),
     )
   })
@@ -379,6 +420,8 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       customMenuOptions: demoCustomMenuOptions.length,
       addresses: demoAddresses.length,
       carts: demoUsers.filter((user) => user.role === 'CUSTOMER').length,
+      courierCompanies: demoCourierCompanies.length,
+      couriers: demoCouriers.length,
     })
     expect(await seedDemoData(dataSource, fastHasher)).toEqual({
       users: 0,
@@ -390,6 +433,8 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       customMenuOptions: 0,
       addresses: 0,
       carts: 0,
+      courierCompanies: 0,
+      couriers: 0,
     })
     const defaults = await dataSource.query<Array<{ label: string }>>(
       'SELECT label FROM customer_address WHERE is_default',
@@ -629,6 +674,119 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     })
   })
 
+  describe('logística (schema.sql §8)', () => {
+    const courier = `(SELECT id FROM courier WHERE phone = '3000000001')`
+    const q = (sql: string) => database.dataSource.query(sql)
+    const rejects = (sql: string, constraint: string) =>
+      expect(q(sql)).rejects.toMatchObject({ driverError: { constraint } })
+    let orderId: string
+
+    beforeAll(async () => {
+      const [checkout] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO checkout (user_id, payment_method_code, delivery_mode, idempotency_key)
+         SELECT id, 'WOMPI', 'ASAP', gen_random_uuid() FROM app_user
+         WHERE email = 'cliente@corrientazo.demo' RETURNING id`,
+      )
+      ;[{ id: orderId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO customer_order (checkout_id, customer_id, restaurant_id, prep_estimate_minutes,
+           food_subtotal, delivery_fee, food_commission_pct, delivery_commission_pct)
+         SELECT $1, c.user_id, r.id, 30, 30000, 4000, 15, 10
+         FROM checkout c, restaurant r WHERE c.id = $1 AND r.slug = 'cocina-dona-maria'
+         RETURNING id`,
+        [checkout.id],
+      )
+      await q(
+        `INSERT INTO delivery (order_id, city_id, address_label, address_line, sector, distance_km)
+         SELECT '${orderId}', city_id, 'Casa', 'Cra 1', 'Centro', 1.5 FROM restaurant
+         WHERE slug = 'cocina-dona-maria'`,
+      )
+    })
+
+    it('la asignación, la recogida, la entrega y la corroboración siguen el orden de los CHECK', async () => {
+      const where = `WHERE order_id = '${orderId}'`
+      await rejects(
+        `UPDATE delivery SET assignment_status = 'ASSIGNED' ${where}`,
+        'ck_delivery_assignment',
+      )
+      await rejects(
+        `UPDATE delivery SET courier_id = ${courier}, assignment_status = 'ACCEPTED' ${where}`,
+        'ck_delivery_accepted',
+      )
+      await rejects(`UPDATE delivery SET pickup_qr_token = 'ABC' ${where}`, 'ck_delivery_qr_format')
+      await q(
+        `UPDATE delivery SET courier_id = ${courier}, assignment_status = 'ASSIGNED' ${where}`,
+      )
+      await rejects(`UPDATE delivery SET picked_up_at = now() ${where}`, 'ck_delivery_pickup')
+      await rejects(`UPDATE delivery SET delivered_at = now() ${where}`, 'ck_delivery_delivered')
+      await rejects(
+        `UPDATE delivery SET reviewed_at = now(), reviewed_by_user_id = (SELECT id FROM app_user
+           WHERE email = 'admin@corrientazo.demo') ${where}`,
+        'ck_delivery_reviewed',
+      )
+      await rejects(
+        `UPDATE delivery SET failure_reason = 'REFUSED' ${where}`,
+        'ck_delivery_failure',
+      )
+      await rejects(`UPDATE delivery SET distance_km = -1 ${where}`, 'ck_delivery_distance')
+      const token = 'a'.repeat(40)
+      await q(
+        `UPDATE delivery SET assignment_status = 'ACCEPTED', accepted_at = now(),
+           pickup_qr_token = '${token}', delivery_qr_token = '${token}', picked_up_at = now(),
+           delivered_at = now() ${where}`,
+      )
+    })
+
+    it('la ubicación se guarda completa o no se guarda', async () => {
+      await rejects(
+        `UPDATE courier SET current_latitude = 4.5, current_longitude = NULL WHERE id = ${courier}`,
+        'ck_courier_location',
+      )
+      await rejects(
+        `UPDATE courier SET current_latitude = 4.5, current_longitude = -75.6,
+           location_updated_at = NULL WHERE id = ${courier}`,
+        'ck_courier_location_fields',
+      )
+      await rejects(
+        `UPDATE courier SET location_accuracy_m = -1 WHERE id = ${courier}`,
+        'ck_courier_location_fields',
+      )
+    })
+
+    it('una novedad desconecta, solo hay una abierta y con ella no se puede conectar', async () => {
+      await q(`UPDATE courier SET available = true WHERE id = ${courier}`)
+      await q(
+        `INSERT INTO courier_incident (courier_id, incident_type, note)
+         VALUES (${courier}, 'ACCIDENT', 'Choque leve')`,
+      )
+      const [row] = await database.dataSource.query<Array<{ available: boolean }>>(
+        `SELECT available FROM courier WHERE id = ${courier}`,
+      )
+      expect(row.available).toBe(false)
+      await expect(
+        q(`UPDATE courier SET available = true WHERE id = ${courier}`),
+      ).rejects.toMatchObject({ driverError: { code: '23514' } })
+      await rejects(
+        `INSERT INTO courier_incident (courier_id, incident_type, note)
+         VALUES (${courier}, 'OTHER', 'Segunda novedad')`,
+        'uq_courier_incident_open',
+      )
+      await rejects(
+        `INSERT INTO courier_incident (courier_id, incident_type, note) VALUES (${courier}, 'OTHER', ' ab ')`,
+        'ck_courier_incident_note',
+      )
+      await q(
+        `UPDATE courier_incident SET resolved_at = now(),
+           resolved_by_user_id = (SELECT user_id FROM courier WHERE id = ${courier})
+         WHERE courier_id = ${courier}`,
+      )
+      await q(`UPDATE courier SET available = true WHERE id = ${courier}`)
+      const [index] = await database.dataSource.query<Array<{ indexdef: string }>>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'ix_courier_incident_courier'`,
+      )
+      expect(index.indexdef).toMatch(/\(courier_id, reported_at DESC\)$/)
+    })
+  })
+
   it('la FK compuesta por rol impide quitarle el rol RESTAURANT al dueño (ADR-16)', async () => {
     await expect(
       database.dataSource.query(
@@ -671,6 +829,13 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(2) // LogisticsTriggers, LogisticsSchema
+    expect(
+      await count(dataSource, "SELECT count(*) AS n FROM pg_class WHERE relname = 'delivery'"),
+    ).toBe(0)
+    expect(
+      await count(dataSource, "SELECT count(*) AS n FROM pg_proc WHERE proname LIKE 'fn_courier%'"),
+    ).toBe(0)
     await undo(4) // ReferencePlatformConfig, OrderingTriggers, OrderingSchema, OrderingSequences
     expect(
       await count(
@@ -685,7 +850,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 11)
+    await undo(projectMigrations.length - 13)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

@@ -7,6 +7,7 @@ import {
   JoinColumn,
   ManyToOne,
   OneToMany,
+  OneToOne,
   PrimaryGeneratedColumn,
   type Relation,
   Unique,
@@ -15,6 +16,7 @@ import {
 } from 'typeorm'
 import { moneyTransformer } from '../../../database/transformers/money.transformer.js'
 import { PlatformPromotion } from '../../finance/entities/platform-promotion.entity.js'
+import { Delivery } from '../../logistics/entities/delivery.entity.js'
 import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
 import { Checkout } from './checkout.entity.js'
 import { OrderItem } from './order-item.entity.js'
@@ -231,6 +233,10 @@ export class CustomerOrder {
 
   @OneToMany(() => OrderItem, (item) => item.order)
   items?: Array<Relation<OrderItem>>
+
+  /** Entrega (logística). Los pedidos creados antes de la Fase 6 no la tienen. */
+  @OneToOne(() => Delivery, (delivery) => delivery.order)
+  delivery?: Relation<Delivery> | null
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date

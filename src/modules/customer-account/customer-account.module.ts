@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 import { GeoModule } from '../../common/geo/geo.module.js'
 import { CatalogModule } from '../catalog/catalog.module.js'
 import { FinanceModule } from '../finance/finance.module.js'
+import { LogisticsModule } from '../logistics/logistics.module.js'
 import { RestaurantsModule } from '../restaurants/restaurants.module.js'
 import { City } from '../territory/entities/city.entity.js'
 import { AddressesController } from './addresses/addresses.controller.js'
@@ -23,6 +24,7 @@ import { CustomerAddress } from './entities/customer-address.entity.js'
     RestaurantsModule,
     FinanceModule,
     GeoModule,
+    LogisticsModule,
   ],
   controllers: [AddressesController, CartController],
   providers: [AddressesService, CartService, CartQuoteService],

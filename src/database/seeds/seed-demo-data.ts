@@ -5,6 +5,7 @@ import { demoId } from './demo-id.js'
 import { insertReturningCount } from './insert-returning-count.js'
 import { seedCustomMenuOptions, seedProducts, seedPromotions } from './seed-catalog.js'
 import { seedAddresses, seedCarts } from './seed-customer-account.js'
+import { seedCourierCompanies, seedCouriers } from './seed-logistics.js'
 import { loadCityIds, seedRestaurants, seedServices } from './seed-restaurants.js'
 
 export type PasswordHasher = (plain: string) => Promise<string>
@@ -23,6 +24,8 @@ export interface SeedSummary {
   customMenuOptions: number
   addresses: number
   carts: number
+  courierCompanies: number
+  couriers: number
 }
 
 /**
@@ -45,10 +48,12 @@ export async function seedDemoData(
     const products = await seedProducts(manager)
     const promotions = await seedPromotions(manager)
     const customMenuOptions = await seedCustomMenuOptions(manager)
-    // Fase 4 (cuenta del cliente). Las fases siguientes agregan aquí sus seeds
-    // (pending-phase-seeds.ts).
+    // Fase 4 (cuenta del cliente).
     const addresses = await seedAddresses(manager, cityIds)
     const carts = await seedCarts(manager)
+    // Fase 6 (logística). Sin pedidos de demostración: dependen de los pagos (Fase 7).
+    const courierCompanies = await seedCourierCompanies(manager)
+    const couriers = await seedCouriers(manager, cityIds)
     return {
       users,
       restaurants,
@@ -59,6 +64,8 @@ export async function seedDemoData(
       customMenuOptions,
       addresses,
       carts,
+      courierCompanies,
+      couriers,
     }
   })
 }

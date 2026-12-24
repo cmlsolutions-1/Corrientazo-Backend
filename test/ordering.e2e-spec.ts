@@ -503,6 +503,8 @@ describe('Checkout y pedidos (e2e)', () => {
       expect(detail.history.map((event) => [event.type, event.fromStatus, event.toStatus])).toEqual(
         [
           ['CREATED', null, 'PENDING'],
+          // Fase 6: asignación automática en el checkout.
+          ['COURIER_ASSIGNED', null, null],
           ['STATUS_CHANGED', 'PENDING', 'CONFIRMED'],
           ['STATUS_CHANGED', 'CONFIRMED', 'PREPARING'],
           ['STATUS_CHANGED', 'PREPARING', 'READY'],

@@ -1,7 +1,6 @@
 /**
  * Motivos por los que el checkout está bloqueado. Equivale a `explainWhyCheckoutIsBlocked` y a
- * las validaciones de `confirmOrder` (components/checkout-experience.tsx), con sus mensajes. Falta
- * "No hay domiciliarios disponibles": depende de los domiciliarios (Fase 6).
+ * las validaciones de `confirmOrder` (components/checkout-experience.tsx), con sus mensajes.
  */
 export type BlockerCode =
   | 'ADDRESS_REQUIRED'
@@ -13,6 +12,7 @@ export type BlockerCode =
   | 'OUTSIDE_SCHEDULE'
   | 'ADDRESS_WITHOUT_LOCATION'
   | 'OUT_OF_COVERAGE'
+  | 'NO_COURIER_AVAILABLE'
   | 'ITEMS_UNAVAILABLE'
 
 export interface Blocker {
@@ -32,6 +32,7 @@ export const BLOCKER_PRECEDENCE: readonly BlockerCode[] = [
   'OUTSIDE_SCHEDULE',
   'ADDRESS_WITHOUT_LOCATION',
   'OUT_OF_COVERAGE',
+  'NO_COURIER_AVAILABLE',
   'ITEMS_UNAVAILABLE',
 ]
 
@@ -62,6 +63,8 @@ export interface GroupFacts {
   /** null = no hay dirección elegida. */
   hasLocation: boolean | null
   fee: bigint | null
+  /** RN-06: hay un domiciliario disponible para recoger en el restaurante. */
+  hasCourier: boolean
   hasUnavailableItems: boolean
 }
 
@@ -104,6 +107,9 @@ export function groupBlockers(facts: GroupFacts): Blocker[] {
     )
   } else if (facts.hasLocation && facts.fee === null) {
     add('OUT_OF_COVERAGE', `La dirección está fuera de la cobertura de ${name}.`)
+  }
+  if (!facts.hasCourier) {
+    add('NO_COURIER_AVAILABLE', `No hay domiciliarios disponibles para ${name}.`)
   }
   if (facts.hasUnavailableItems) {
     add(

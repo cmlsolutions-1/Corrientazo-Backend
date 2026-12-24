@@ -20,7 +20,11 @@ import { OrderEvent } from '../entities/order-event.entity.js'
 import { OrderItemOption } from '../entities/order-item-option.entity.js'
 import { OrderItem } from '../entities/order-item.entity.js'
 import { ORDER_EVENTS, OrderCreatedEvent } from '../events/order-events.js'
-import { type CreatedOrder, OrderLifecycleHooks } from '../order-lifecycle.hooks.js'
+import {
+  type CreatedOrder,
+  type DeferredEvent,
+  OrderLifecycleHooks,
+} from '../order-lifecycle.hooks.js'
 import { OrderingErrors } from '../ordering.errors.js'
 import { ORDER_RELATIONS, toCustomerOrderSummary } from '../orders/order.mapper.js'
 
@@ -63,6 +67,7 @@ export class CheckoutService {
     now = new Date(),
   ): Promise<CheckoutOutcome> {
     let created: CustomerOrder[] = []
+    let deferred: DeferredEvent[] = []
     const outcome = await this.dataSource.transaction(async (manager): Promise<Outcome> => {
       const cartId = await this.cart.lockCart(manager, userId)
       const existing = await manager.findOne(Checkout, { where: { idempotencyKey } })
@@ -92,7 +97,7 @@ export class CheckoutService {
       }
       await decrementStock(manager, prepared.lines)
       await manager.delete(CartItem, { cartId })
-      await this.hooks.ordersCreated(manager, orders)
+      deferred = await this.hooks.ordersCreated(manager, orders)
       created = await manager.find(CustomerOrder, {
         where: { id: In(orders.map((order) => order.orderId)) },
       })
@@ -112,6 +117,7 @@ export class CheckoutService {
         ),
       )
     }
+    for (const event of deferred) this.events.emit(event.name, event.payload)
     return { checkout: await this.load(outcome.checkoutId), replayed: outcome.kind === 'replayed' }
   }
 
@@ -177,6 +183,7 @@ export class CheckoutService {
       orderId,
       restaurantId: restaurant.id,
       deliveryFee: fee,
+      courierId: group.courier?.courierId ?? null,
       destination: {
         cityId: address.cityId,
         addressLabel: address.label,

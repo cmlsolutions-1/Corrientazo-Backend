@@ -49,7 +49,9 @@ export class RestaurantOrdersController {
   @Get(':id')
   @ApiOperation({
     summary: 'Detalle de un pedido del restaurante',
-    description: 'El QR de recogida (al pasar a READY) se agrega en la Fase 6.',
+    description:
+      'Incluye la entrega y el QR de recogida (`delivery.pickupQr`) desde READY hasta que el ' +
+      'domiciliario lo escanea. Es el único rol que lo recibe.',
   })
   @ApiOkResponse({ type: RestaurantOrderDetailDto })
   @ApiNotFoundResponse({ description: 'ORDER_NOT_FOUND (también si es de otro restaurante)' })

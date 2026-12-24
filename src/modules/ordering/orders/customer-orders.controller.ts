@@ -54,7 +54,9 @@ export class CustomerOrdersController {
   @Get(':id')
   @ApiOperation({
     summary: 'Detalle de mi pedido, con su historial',
-    description: 'El QR de entrega se agrega en la Fase 6.',
+    description:
+      'Incluye la entrega y el QR de entrega (`delivery.deliveryQr`) solo mientras el pedido va ' +
+      'EN_CAMINO. Es el único rol que lo recibe.',
   })
   @ApiOkResponse({ type: CustomerOrderDetailDto })
   @ApiNotFoundResponse({ description: 'ORDER_NOT_FOUND (también si es de otro cliente)' })

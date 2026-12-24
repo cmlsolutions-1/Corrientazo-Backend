@@ -8,8 +8,8 @@ domiciliarios y un administrador. NestJS + TypeORM + PostgreSQL.
   [decisiones arquitectónicas](docs/database/05-decisiones-arquitectonicas.md).
 - Plan de trabajo, fases, endpoints y decisiones pendientes: [`spec/plan-backend.md`](spec/plan-backend.md).
 
-Estado: **Fase 5 (checkout y pedidos) terminada**, salvo la billetera (pendiente de D-11), y
-la entrega y el cobro, que llegan con las Fases 6 y 7. Existen:
+Estado: **Fase 6 (logística) terminada**, con D-4, D-5 y D-8 implementadas de forma provisional
+(ver [§9 del plan](spec/plan-backend.md)). Faltan la billetera (D-11) y el cobro (Fase 7). Existen:
 
 - `GET /v1/health`, la autenticación (`/v1/auth/*`) y el perfil propio (`/v1/me`);
 - la invitación de proveedores (`/v1/admin/users/invitations`);
@@ -19,7 +19,9 @@ la entrega y el cobro, que llegan con las Fases 6 y 7. Existen:
   al gusto del restaurante (`/v1/restaurant/me/*`);
 - las direcciones del cliente (`/v1/me/addresses`), el carrito y su cotización (`/v1/cart`);
 - el checkout (`/v1/checkouts`), los pedidos del cliente (`/v1/orders`) y los del restaurante
-  (`/v1/restaurant/me/orders`).
+  (`/v1/restaurant/me/orders`);
+- la logística: asignación automática, la ruta del domiciliario con QR (`/v1/courier/me`), el
+  seguimiento en vivo y la administración de domiciliarios y empresas (`/v1/admin/*`).
 
 El resto de módulos llega en las fases siguientes.
 
@@ -203,7 +205,9 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
 5. Descuenta el inventario con `UPDATE … WHERE stock >= q`: si otro pedido se llevó las últimas
    unidades, se revierte todo (409 `INSUFFICIENT_STOCK`).
 6. Registra el evento `CREATED` y vacía el carrito.
-7. Después del commit emite `order.created` (hoy solo se registra en el log).
+7. Crea la entrega (`delivery`) y la asigna al domiciliario elegido (ver Logística).
+8. Después del commit emite `order.created` y `delivery.courier-assigned` (hoy solo se registran
+   en el log).
 
 - **Idempotencia:** repetir la misma `Idempotency-Key` devuelve el mismo checkout con 200 sin
   crear nada. La misma clave con otro modo, otra hora, otro medio de pago u otro cliente es 409
@@ -218,32 +222,77 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
 - La vigencia se evalúa con la **fecha de la compra** en Bogotá, también en pedidos programados (D-10).
 - La cotización (`GET /v1/cart/quote`) los muestra con el mismo cálculo: `foodDiscount`,
   `deliveryDiscount`, `platformPromotionNames` y `total` por restaurante y en total.
-- Comisión de domicilio: mientras no haya domiciliarios (Fase 6) se usa la regla por defecto de la
-  ciudad (`commission_rule`: la de la ciudad o la global, 10 %), igual que el frontend sin
-  domiciliario; la Fase 6 la recalcula al asignar.
+- Comisión de domicilio: la del domiciliario que se asigna (`courier.service_commission_pct`), como
+  el frontend; sin domiciliario, la regla por defecto de la ciudad (`commission_rule`). El admin
+  la recalcula al reasignar.
 
 **Estados** (`allowedTransition` del frontend):
 
-| De           | A                          | Quién                            |
-| ------------ | -------------------------- | -------------------------------- |
-| `PENDING`    | `CONFIRMED` o `REJECTED`   | restaurante                      |
-| `CONFIRMED`  | `PREPARING`                | restaurante                      |
-| `PREPARING`  | `READY`                    | restaurante                      |
-| `READY`      | `ON_THE_WAY`               | domiciliario, con el QR (Fase 6) |
-| `ON_THE_WAY` | `DELIVERED`/`NOT_RECEIVED` | domiciliario (Fase 6)            |
-| `PENDING`    | `CANCELLED`                | cliente                          |
+| De           | A                          | Quién                   |
+| ------------ | -------------------------- | ----------------------- |
+| `PENDING`    | `CONFIRMED` o `REJECTED`   | restaurante             |
+| `CONFIRMED`  | `PREPARING`                | restaurante             |
+| `PREPARING`  | `READY`                    | restaurante             |
+| `READY`      | `ON_THE_WAY`               | domiciliario, con el QR |
+| `ON_THE_WAY` | `DELIVERED`/`NOT_RECEIVED` | domiciliario            |
+| `PENDING`    | `CANCELLED`                | cliente                 |
 
 - Bloqueo optimista con `version`: de dos peticiones simultáneas, una cambia el pedido y la otra
   recibe 409 `ORDER_CONCURRENT_UPDATE`. Una transición no permitida es 409
   `ORDER_INVALID_TRANSITION`. Cada transición registra un `STATUS_CHANGED`.
 - Al **rechazar o cancelar** (D-6): el inventario vuelve **una sola vez** (`stock_released_at`) y
-  se libera la entrega. La entrega y el aviso al domiciliario dependen de la Fase 6: hoy pasan por
-  el punto de extensión `OrderLifecycleHooks` (dentro de la transacción) y el evento
-  `order.status-changed` (después del commit).
+  se libera al domiciliario (`COURIER_UNASSIGNED`, dentro de la transacción) y después del commit
+  se emite `delivery.courier-unassigned` para avisarle.
 - Filtros del restaurante: `ACTIVE` (por defecto; FIFO, del más antiguo), `NEW`, `PREPARING`
   (confirmados y en preparación), `READY` (listos y en camino), `DELIVERED` e `INCIDENTS` (no
   recibidos); los dos últimos, del más reciente. `q` busca en el número y el nombre del cliente.
-- El QR de recogida (al pasar a `READY`) y el de entrega llegan con `delivery` en la Fase 6.
+- El detalle trae `delivery`: el restaurante recibe `pickupQr` desde `READY` hasta la recogida y el
+  cliente, `deliveryQr` solo mientras el pedido va `ON_THE_WAY`.
+
+## Logística
+
+| Endpoint                                                     | Rol        | Qué hace                                                        |
+| ------------------------------------------------------------ | ---------- | --------------------------------------------------------------- |
+| `GET /v1/courier/me`, `PATCH /v1/courier/me/availability`    | COURIER    | Perfil y conectarse/desconectarse (no con una novedad abierta)  |
+| `PUT`/`DELETE /v1/courier/me/location`                       | COURIER    | Compartir la última posición (solo con un pedido en camino)     |
+| `GET /v1/courier/me/deliveries?scope=active\|history`        | COURIER    | Ruta (FIFO) o historial, **sin** tokens QR                      |
+| `POST /v1/courier/me/deliveries/:orderId/accept`             | COURIER    | Aceptar la asignación (no se puede rechazar: D-5 provisional)   |
+| `POST …/:orderId/navigation` (`{ provider }`)                | COURIER    | Deja `NAVIGATION_STARTED` en el historial                       |
+| `POST …/:orderId/pickup` (`{ qr }`)                          | COURIER    | QR del restaurante: `READY → ON_THE_WAY`, nace el QR de entrega |
+| `POST …/:orderId/complete` (`{ qr }`)                        | COURIER    | QR del cliente: `DELIVERED` y `finances_posted_at`              |
+| `POST …/:orderId/fail` (`{ reason }`)                        | COURIER    | `NOT_RECEIVED`, pendiente de revisión (D-4 provisional)         |
+| `POST /v1/courier/me/incidents`, `…/:id/resolve`, `GET …`    | COURIER    | Novedades: reportar (desconecta), resolver e historial          |
+| `GET /v1/orders/:id/courier-location`                        | CUSTOMER   | Posición del domiciliario de mi pedido en camino (≤ 15 min)     |
+| `PUT /v1/admin/orders/:id/courier` (`{ courierId \| null }`) | SUPERADMIN | Asignar, retirar o reasignar (D-8 provisional)                  |
+| `GET/POST/PATCH /v1/admin/courier-companies`                 | SUPERADMIN | Empresas de domiciliarios                                       |
+| `GET/POST/PATCH /v1/admin/couriers`                          | SUPERADMIN | Domiciliarios (alta con invitación, sin contraseña)             |
+| `GET /v1/admin/delivery-failures`, `POST …/:orderId/resolve` | SUPERADMIN | Casos NO_RECIBIDO pendientes y marcarlos revisados              |
+
+- **Asignación automática** (`courierCandidates`, RN-13): domiciliarios de la ciudad del
+  restaurante, disponibles, sin novedad abierta y con la cuenta activa; gana el menor
+  `distancia + 1,5 × pedidos activos`, luego la menor carga y la menor distancia. La distancia es
+  en línea recta desde su última posición; quien no tiene posición va después de los que sí
+  (inferencia: el frontend siempre la tiene). Sin candidato, la cotización y el checkout se
+  bloquean con `NO_COURIER_AVAILABLE` (RN-06, como `confirmOrder`).
+- **Concurrencia:** en el checkout los candidatos se bloquean `FOR UPDATE` hasta el commit, así
+  que dos checkouts simultáneos de la misma ciudad se serializan y el segundo ve la carga del
+  primero. No se usa `SKIP LOCKED`: un domiciliario puede llevar varios pedidos. Cada acción del
+  domiciliario bloquea su `delivery` y el `UPDATE` exige `picked_up_at`/`delivered_at IS NULL`: de
+  dos escaneos simultáneos, uno gana y el otro recibe 409 sin cambiar nada.
+- **QR** (ADR-22): `corrientazo:v1:<pickup|delivery>:<orderId>:<token>`, tokens de 40 hex de
+  `crypto.randomBytes`, comparados en tiempo constante. Solo los recibe quien los muestra y nunca
+  se escriben en el log.
+- **Ubicación** (ADR-25): solo la última, sin historial; se borra al entregar o no completar la
+  entrega, salvo que el domiciliario lleve otro pedido en camino. El cliente no la ve si tiene
+  más de 15 minutos.
+- **D-4 (provisional):** un NO_RECIBIDO no reembolsa, no devuelve inventario, no marca finanzas y
+  no toca pagos; queda pendiente de revisión hasta que el admin lo marca revisado con una nota.
+- **D-8 (provisional):** el admin no puede asignar a un domiciliario fuera de línea, con novedad
+  abierta o de otra ciudad (409 `COURIER_UNAVAILABLE`, `COURIER_HAS_INCIDENT`,
+  `COURIER_OTHER_CITY`). Tampoco puede conectarlo con una novedad abierta.
+- Eventos de dominio después del commit: `delivery.courier-assigned`,
+  `delivery.courier-unassigned` y `delivery.failed`. Hoy un oyente solo los registra en el log;
+  las notificaciones son de la Fase 8.
 
 ## Requisitos
 
@@ -358,6 +407,8 @@ desarrollo y obligatorias con `NODE_ENV=production`.
 | `1798144178908-OrderingSchema`            | generada | `commission_rule`, `platform_payment_method`, `platform_promotion`, `checkout`, `customer_order`, `order_item`, `order_item_option`, `order_event`                                                              |
 | `1798144300000-OrderingTriggers`          | a mano   | `fn_forbid_mutation()` y triggers de solo inserción (`order_event`, `commission_rule`), `updated_at`, `uq_commission_rule` NULLS NOT DISTINCT, índices `created_at DESC` y la vista `v_current_commission_rule` |
 | `1798144400000-ReferencePlatformConfig`   | de datos | Medio de pago `WOMPI` y regla global de comisiones (15 % comida, 10 % domicilio)                                                                                                                                |
+| `1798151371950-LogisticsSchema`           | generada | `courier_company`, `courier`, `courier_incident`, `delivery`                                                                                                                                                    |
+| `1798151500000-LogisticsTriggers`         | a mano   | `trg_courier_availability_guard`, `trg_courier_incident_goes_offline`, `updated_at` e índice `ix_courier_incident_courier` DESC                                                                                 |
 
 Seeds: `npm run seed` siembra **solo datos de demostración**, nunca de referencia (esos están en
 las migraciones de datos). Solo inserta en tablas que ya existen. Hoy siembra:
@@ -370,12 +421,14 @@ las migraciones de datos). Solo inserta en tablas que ya existen. Hoy siembra:
 - sus 20 opciones del menú al gusto;
 - las 2 direcciones de Camila (`cliente@corrientazo.demo`): Casa (principal) y Oficina, con las
   coordenadas que ya trae el frontend;
-- un carrito vacío por cliente demo.
+- un carrito vacío por cliente demo;
+- la empresa Rápidos del Eje y los 4 domiciliarios (`domiciliario@`, `domiciliario2@`, `moto3@`,
+  `moto4@`), con la posición del frontend como última conocida.
 
 Es idempotente y no sobrescribe lo editado: las franjas de un servicio solo se siembran al crearlo,
 los ingredientes y alérgenos, al crear el producto, y una dirección sembrada no se impone como
-principal si el cliente ya eligió otra. Los datos de fases futuras (domiciliarios)
-están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
+principal si el cliente ya eligió otra. Todavía no siembra pedidos de demostración
+(dependen de los pagos, Fase 7).
 
 ## Estructura
 
@@ -403,7 +456,7 @@ están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 

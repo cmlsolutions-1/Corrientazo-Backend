@@ -513,7 +513,7 @@ paso siguiente es `pg_trgm` con `unaccent` en una columna generada (ver
 | Webhook de la pasarela repetido | UNIQUE `(gateway, gateway_reference)` + `idempotency_key` |
 | Restaurante y admin cambian el pedido a la vez | `version` (bloqueo optimista) o `UPDATE … WHERE status = :esperado` |
 | Liberar stock dos veces | `stock_released_at`: se libera solo si es NULL, en la misma transacción |
-| Asignación automática simultánea | `SELECT … FOR UPDATE SKIP LOCKED` sobre los candidatos en `courier` |
+| Asignación automática simultánea | `SELECT … FOR UPDATE` en orden de id sobre los candidatos de la ciudad en `courier`, hasta el commit. **No** `SKIP LOCKED`: un domiciliario puede llevar varios pedidos y el segundo checkout debe ver la carga del primero |
 | Escaneo del QR dos veces o desde dos teléfonos | `UPDATE delivery SET picked_up_at = now() WHERE order_id = :id AND picked_up_at IS NULL AND pickup_qr_token = :token` (lo mismo para la entrega) |
 | Autorizar o registrar un pago dos veces | UNIQUE `(order_id, beneficiary_type)` y UNIQUE de la referencia de Wompi; `UPDATE … WHERE paid_at IS NULL` |
 

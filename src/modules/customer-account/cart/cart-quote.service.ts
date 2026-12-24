@@ -5,6 +5,8 @@ import { DistanceService } from '../../../common/geo/distance.service.js'
 import { DeliveryFeeService } from '../../finance/delivery-fee.service.js'
 import { type CurrentPlatformPromotion, type Settlement, settle } from '../../finance/settlement.js'
 import { SettlementService } from '../../finance/settlement.service.js'
+import type { RankedCandidate } from '../../logistics/dispatch/dispatch-ranking.js'
+import { DispatchService } from '../../logistics/dispatch/dispatch.service.js'
 import { AvailabilityService } from '../../restaurants/availability/availability.service.js'
 import { CustomerAccountErrors } from '../customer-account.errors.js'
 import type {
@@ -31,6 +33,11 @@ export interface PreparedGroup {
   /** null = sin tarifa (sin ubicación o fuera de cobertura). */
   fee: bigint | null
   availability: { ok: boolean; message: string }
+  /**
+   * El primer candidato de `DispatchService` (RN-13); null = no hay domiciliario (RN-06). En el
+   * checkout queda bloqueado hasta el commit y es el que se asigna.
+   */
+  courier: RankedCandidate | null
   blockers: Blocker[]
   /** Comisiones, descuentos de Corrientazo y total (con domicilio 0 si aún no hay tarifa). */
   settlement: Settlement
@@ -49,8 +56,9 @@ export interface PreparedQuote {
  * Vista previa del checkout por restaurante (`groups` y `explainWhyCheckoutIsBlocked` del
  * frontend): subtotal a precio vigente, distancia (D-3: línea recta), tarifa por tramos,
  * disponibilidad en el momento pedido, comisiones y descuentos de Corrientazo, y motivos de
- * bloqueo. El checkout revalida con `prepare`, así que el total cotizado es el del pedido. No
- * incluye el domiciliario disponible (Fase 6): la comisión de domicilio es la regla por defecto.
+ * bloqueo. El checkout revalida con `prepare`, así que el total cotizado es el del pedido. La
+ * comisión de domicilio es la del primer domiciliario candidato (sin candidato, la regla por
+ * defecto), como `checkout-experience.tsx`.
  */
 @Injectable()
 export class CartQuoteService {
@@ -61,6 +69,7 @@ export class CartQuoteService {
     private readonly distance: DistanceService,
     private readonly fees: DeliveryFeeService,
     private readonly settlements: SettlementService,
+    private readonly dispatch: DispatchService,
   ) {}
 
   async quote(userId: string, query: CartQuoteQueryDto, now = new Date()): Promise<CartQuoteDto> {
@@ -92,7 +101,8 @@ export class CartQuoteService {
 
   /**
    * Evalúa el carrito con las reglas de la cotización. Con `manager`, lee el carrito dentro de la
-   * transacción del checkout. Precios, promociones y comisiones: los de `now` (D-10); la
+   * transacción del checkout y bloquea
+   * los domiciliarios candidatos (`DispatchService`) hasta el commit. Precios, promociones y comisiones: los de `now` (D-10); la
    * disponibilidad: la del momento pedido.
    */
   async prepare(
@@ -130,7 +140,13 @@ export class CartQuoteService {
     const groups: PreparedGroup[] = []
     for (const group of groupByRestaurant(lines)) {
       groups.push(
-        await this.prepareGroup(group, address, promotions, { scheduled, requestedAt, now }),
+        await this.prepareGroup(
+          group,
+          address,
+          promotions,
+          { scheduled, requestedAt, now },
+          manager,
+        ),
       )
     }
 
@@ -154,6 +170,7 @@ export class CartQuoteService {
     address: CustomerAddress | null,
     promotions: readonly CurrentPlatformPromotion[],
     when: { scheduled: boolean; requestedAt: Date; now: Date },
+    manager?: EntityManager,
   ): Promise<PreparedGroup> {
     const restaurant = lines[0].restaurant
     const available = lines.filter((line) => line.evaluation.issue === null)
@@ -170,7 +187,11 @@ export class CartQuoteService {
           )
         : null
     const fee = distanceKm === null ? null : await this.fees.feeFor(restaurant.cityId, distanceKm)
-    const [availability, deliveryCommissionPct] = await Promise.all([
+    const [courier] = await this.dispatch.candidates(restaurant, {
+      manager,
+      lock: Boolean(manager),
+    })
+    const [availability, defaultDeliveryCommissionPct] = await Promise.all([
       this.availability.check(
         restaurant.id,
         lines.map((line) => line.evaluation.mealService),
@@ -186,12 +207,13 @@ export class CartQuoteService {
       distanceKm,
       fee,
       availability: { ok: availability.ok, message: availability.message },
+      courier: courier ?? null,
       // Como el frontend (`fee || 0`): sin tarifa, el descuento de domicilio se calcula sobre 0.
       settlement: settle({
         foodSubtotal: subtotal,
         deliveryFee: fee ?? 0n,
         foodCommissionPct: restaurant.serviceCommissionPct,
-        deliveryCommissionPct,
+        deliveryCommissionPct: courier?.serviceCommissionPct ?? defaultDeliveryCommissionPct,
         promotions,
       }),
       blockers: groupBlockers({
@@ -207,6 +229,7 @@ export class CartQuoteService {
         availability,
         hasLocation,
         fee,
+        hasCourier: Boolean(courier),
         hasUnavailableItems: available.length !== lines.length,
       }),
     }
@@ -226,6 +249,7 @@ function toGroupDto(group: PreparedGroup): QuoteGroupDto {
     platformPromotionNames: discount.names,
     total: (group.subtotal + (group.fee ?? 0n) - discount.total).toString(),
     availability: group.availability,
+    courierAvailable: group.courier !== null,
     blockers: group.blockers,
   }
 }

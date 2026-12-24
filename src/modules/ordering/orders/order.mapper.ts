@@ -1,8 +1,12 @@
+import { qrPayload } from '../../logistics/qr/order-qr.js'
 import type {
+  CustomerOrderDeliveryDto,
   CustomerOrderDetailDto,
   CustomerOrderSummaryDto,
   OrderEventDto,
   OrderItemDto,
+  OrderCourierDto,
+  RestaurantOrderDeliveryDto,
   RestaurantOrderDetailDto,
   RestaurantOrderSummaryDto,
 } from '../dto/order.dto.js'
@@ -17,6 +21,7 @@ export const ORDER_RELATIONS = {
   foodPlatformPromotion: true,
   deliveryPlatformPromotion: true,
   items: { options: true },
+  delivery: { courier: { user: true } },
 } as const
 
 const itemCount = (order: CustomerOrder) =>
@@ -52,7 +57,12 @@ export function toCustomerOrderDetail(
   order: CustomerOrder,
   events: readonly OrderEvent[],
 ): CustomerOrderDetailDto {
-  return { ...toCustomerOrderSummary(order), items: toItems(order), history: toHistory(events) }
+  return {
+    ...toCustomerOrderSummary(order),
+    items: toItems(order),
+    history: toHistory(events),
+    delivery: toCustomerDelivery(order),
+  }
 }
 
 export function toRestaurantOrderSummary(
@@ -85,6 +95,7 @@ export function toRestaurantOrderDetail(
     ...toRestaurantOrderSummary(order, customerName),
     items: toItems(order),
     history: toHistory(events),
+    delivery: toRestaurantDelivery(order),
   }
 }
 
@@ -124,4 +135,40 @@ function toHistory(events: readonly OrderEvent[]): OrderEventDto[] {
     description: event.description,
     at: event.createdAt.toISOString(),
   }))
+}
+
+const courierOf = (order: CustomerOrder): OrderCourierDto | null => {
+  const name = order.delivery?.courier?.user?.fullName
+  return name ? { name } : null
+}
+
+/**
+ * ADR-22: el QR de entrega solo sale al cliente del pedido, y solo mientras va EN_CAMINO (después
+ * de la recogida y antes de entregarse).
+ */
+function toCustomerDelivery(order: CustomerOrder): CustomerOrderDeliveryDto | null {
+  const delivery = order.delivery
+  if (!delivery) return null
+  const showQr =
+    order.status === 'ON_THE_WAY' && delivery.deliveredAt === null && delivery.deliveryQrToken
+  return {
+    assignmentStatus: delivery.assignmentStatus,
+    courier: courierOf(order),
+    pickedUpAt: delivery.pickedUpAt?.toISOString() ?? null,
+    deliveredAt: delivery.deliveredAt?.toISOString() ?? null,
+    deliveryQr: showQr ? qrPayload('delivery', order.id, delivery.deliveryQrToken!) : null,
+  }
+}
+
+/** ADR-22: el QR de recogida solo sale al restaurante, desde READY hasta que se recoge. */
+function toRestaurantDelivery(order: CustomerOrder): RestaurantOrderDeliveryDto | null {
+  const delivery = order.delivery
+  if (!delivery) return null
+  const showQr = order.status === 'READY' && delivery.pickedUpAt === null && delivery.pickupQrToken
+  return {
+    assignmentStatus: delivery.assignmentStatus,
+    courier: courierOf(order),
+    pickedUpAt: delivery.pickedUpAt?.toISOString() ?? null,
+    pickupQr: showQr ? qrPayload('pickup', order.id, delivery.pickupQrToken!) : null,
+  }
 }

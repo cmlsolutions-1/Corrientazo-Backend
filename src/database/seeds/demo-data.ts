@@ -417,12 +417,15 @@ export interface DemoCourier {
   city: string
   phone: string
   available: boolean
+  /** Posición de `createSeed()`; se siembra como última posición conocida (ver seed-logistics). */
+  latitude: string
+  longitude: string
 }
 
 // prettier-ignore
 export const demoCouriers: DemoCourier[] = [
-  { key: 'd1', userKey: 'u-courier1', companyKey: 'company-rapidos-del-eje', city: 'Armenia', phone: '3000000001', available: true },
-  { key: 'd2', userKey: 'u-courier2', companyKey: 'company-rapidos-del-eje', city: 'Armenia', phone: '3000000002', available: true },
-  { key: 'd3', userKey: 'u-courier3', companyKey: null, city: 'Pereira', phone: '3000000003', available: true },
-  { key: 'd4', userKey: 'u-courier4', companyKey: null, city: 'Manizales', phone: '3000000004', available: false },
+  { key: 'd1', userKey: 'u-courier1', companyKey: 'company-rapidos-del-eje', city: 'Armenia', phone: '3000000001', available: true, latitude: '4.536200', longitude: '-75.678800' },
+  { key: 'd2', userKey: 'u-courier2', companyKey: 'company-rapidos-del-eje', city: 'Armenia', phone: '3000000002', available: true, latitude: '4.528100', longitude: '-75.692100' },
+  { key: 'd3', userKey: 'u-courier3', companyKey: null, city: 'Pereira', phone: '3000000003', available: true, latitude: '4.793400', longitude: '-75.704200' },
+  { key: 'd4', userKey: 'u-courier4', companyKey: null, city: 'Manizales', phone: '3000000004', available: false, latitude: '5.061200', longitude: '-75.501800' },
 ]

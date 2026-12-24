@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { InjectDataSource } from '@nestjs/typeorm'
-import type { DataSource } from 'typeorm'
+import type { DataSource, EntityManager } from 'typeorm'
 import { AuthErrors } from '../../../common/auth/auth.errors.js'
 import { emailTaken, isUniqueViolation } from '../auth/auth.service.js'
 import { PasswordHasher } from '../auth/password-hasher.js'
@@ -47,9 +47,13 @@ export class UsersService {
   /**
    * Alta de un proveedor (RESTAURANT o COURIER) por el superadministrador: la cuenta nace con una
    * contraseña inutilizable y se envía un enlace de un solo uso para fijarla. El perfil de
-   * restaurante o domiciliario se crea en la Fase 2.
+   * restaurante se crea aparte; el de domiciliario, con `onCreated` en la misma transacción
+   * (alta de domiciliarios de la Fase 6).
    */
-  async inviteProvider(dto: InviteProviderDto): Promise<UserResponseDto> {
+  async inviteProvider(
+    dto: InviteProviderDto,
+    onCreated?: (manager: EntityManager, user: AppUser) => Promise<void>,
+  ): Promise<UserResponseDto> {
     const passwordHash = await this.hasher.unusableHash()
     let sendInvitation: () => Promise<void>
     let user: AppUser
@@ -62,6 +66,7 @@ export class UsersService {
           passwordHash,
         })
         const created = await manager.findOneByOrFail(AppUser, { id: identifiers[0].id as string })
+        await onCreated?.(manager, created)
         return {
           user: created,
           sendInvitation: await this.passwordReset.createInvitation(manager, created, dto.role),

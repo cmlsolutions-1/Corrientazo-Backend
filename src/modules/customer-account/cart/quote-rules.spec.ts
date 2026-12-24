@@ -14,6 +14,7 @@ const facts = (overrides: Partial<GroupFacts> = {}): GroupFacts => ({
   availability: { ok: true, message: 'Horario compatible' },
   hasLocation: true,
   fee: 4000n,
+  hasCourier: true,
   hasUnavailableItems: false,
   ...overrides,
 })
@@ -69,6 +70,16 @@ describe('groupBlockers', () => {
     expect(codes({ hasUnavailableItems: true })).toEqual(['ITEMS_UNAVAILABLE'])
     // Sin dirección elegida no se evalúan ni ciudad ni cobertura (es un motivo global).
     expect(codes({ sameCity: null, hasLocation: null, fee: null })).toEqual([])
+  })
+
+  it('sin domiciliario disponible bloquea (RN-06), con el mensaje del frontend', () => {
+    expect(groupBlockers(facts({ hasCourier: false }))).toEqual([
+      {
+        code: 'NO_COURIER_AVAILABLE',
+        message: 'No hay domiciliarios disponibles para Cocina de Doña María.',
+        restaurantId: 'r1',
+      },
+    ])
   })
 })
 

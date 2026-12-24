@@ -169,7 +169,8 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
 - [x] `GET /cart/quote?addressId=&mode=&requestedFor=`: vista previa por restaurante (subtotal,
       distancia, tarifa por tramos, disponibilidad y programación, motivos de bloqueo). Equivale a
       `groups` y `explainWhyCheckoutIsBlocked` del checkout.
-- [ ] Domiciliario disponible en la cotización: depende de `courier` (Fase 6).
+- [x] Domiciliario disponible en la cotización: hecho en la Fase 6 (`courierAvailable` y el bloqueo
+      `NO_COURIER_AVAILABLE`, RN-06).
 - [x] Promociones de plataforma en la vista previa: hechas en la Fase 5.
 - [x] Tablas `customer_address`, `cart`, `cart_item`, `cart_item_option` y `delivery_fee_tier`
       (migración generada), triggers y `uq_delivery_fee_tier` NULLS NOT DISTINCT (a mano), tramos
@@ -187,8 +188,8 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
      hasta la Fase 6, la regla por defecto de la ciudad (`commission_rule`), como el frontend sin
      domiciliario.
   3. [x] Descontar stock con `UPDATE … WHERE stock >= q` (en orden de id).
-  4. [ ] Crear `delivery` y asignar automáticamente: **Fase 6**. Punto de extensión:
-     `OrderLifecycleHooks.ordersCreated` (dentro de la transacción, recibe el destino copiado).
+  4. [x] Crear `delivery` y asignar automáticamente: hecho en la Fase 6 con
+     `OrderLifecycleHooks.ordersCreated` (`DeliveryLifecycleHooks`).
   5. [ ] Crear `order_payment` e iniciar el cobro: **Fase 7** (mismo punto de extensión).
   6. [x] Insertar `order_event` CREATED y vaciar el carrito.
   7. [x] Después del commit: emitir `OrderCreated` (`@nestjs/event-emitter`; hoy solo un oyente
@@ -213,21 +214,55 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
 **Aceptación:** prueba de concurrencia en la que dos checkouts compran la última unidad y uno
 falla; pruebas de todas las transiciones permitidas y prohibidas por rol. **Cumplida.**
 
-### Fase 6 · Logística (L)
-- [ ] `DispatchService.candidates(restaurantId)`: misma ciudad, disponible, sin novedad,
-      puntaje `distancia + 1,5 × carga activa`, con `FOR UPDATE SKIP LOCKED`.
-- [ ] Domiciliario: `GET /courier/me`, `PATCH /courier/me/availability` (el trigger impide
-      conectarse con una novedad abierta).
-- [ ] Seguimiento: `PUT /courier/me/location` (`{ lat, lng, accuracy, at }`, solo con un pedido EN_CAMINO
-      recogido), `DELETE /courier/me/location` (dejar de compartir) y `GET /orders/:id/courier-location`
-      (solo el cliente del pedido; 404 si la posición tiene más de 15 min). Se borra al entregar.
-- [ ] `GET /courier/me/deliveries?scope=active|history` (FIFO; **sin** tokens QR).
-- [ ] `POST /courier/me/deliveries/:orderId/accept`, `/navigation` (evento NAVIGATION_STARTED),
-      `/pickup` (`{ qr }` → valida el token de recogida, READY → ON_THE_WAY, genera `delivery_qr_token`, evento PICKUP_VERIFIED),
-      `/complete` (`{ qr }` → DELIVERED + `finances_posted_at`, evento DELIVERY_VERIFIED), `/fail` (`{ reason }` → NOT_RECEIVED + notificar a cliente, restaurante y superadmins).
-      El QR tiene el formato `corrientazo:v1:<etapa>:<orderId>:<token>` y se compara en tiempo constante; el `UPDATE` exige `picked_up_at IS NULL` (o `delivered_at IS NULL`) para que un doble escaneo no haga nada.
-- [ ] Novedades: `POST /courier/me/incidents`, `POST /courier/me/incidents/:id/resolve`, historial.
-- [ ] Admin: `PUT /admin/orders/:id/courier` (asignar, retirar o reasignar si no está EN_CAMINO ni terminal; recalcula `delivery_commission_pct` con la del nuevo domiciliario), CRUD de empresas y domiciliarios.
+### Fase 6 · Logística (L) · **terminada** (D-4, D-5 y D-8 provisionales, ver §9)
+- [x] `DispatchService.candidates` (`logistics/dispatch/`): misma ciudad, disponible, sin novedad
+      abierta y cuenta activa; puntaje `distancia + 1,5 × carga activa` con los desempates de
+      `courierCandidates` (`rankCandidates`). Sin posición guardada, el domiciliario va después de
+      los que sí la tienen (no se puede medir la distancia; inferencia). En el checkout los
+      candidatos se bloquean `FOR UPDATE` en orden de id hasta el commit: **no** `SKIP LOCKED`,
+      porque un domiciliario lleva varios pedidos y saltarlo dejaría sin candidato al checkout
+      simultáneo (diverge de 03-modelo-fisico §3.5).
+- [x] Checkout (`OrderLifecycleHooks`, ahora `DeliveryLifecycleHooks`): la cotización elige el
+      primer candidato y la comisión del domicilio es la suya; el checkout crea `delivery` con el
+      destino copiado y lo asigna (COURIER_ASSIGNED). Sin candidato, la cotización y el checkout se
+      bloquean (`NO_COURIER_AVAILABLE`, RN-06 y `confirmOrder` del frontend). Los eventos de los
+      ganchos se emiten después del commit (`DeferredEvent`).
+- [x] READY genera `pickup_qr_token`; REJECTED o CANCELLED liberan al domiciliario (D-6).
+- [x] Domiciliario (`/courier/me`): perfil, `PATCH availability` (409 con novedad abierta; el
+      trigger lo respalda), `PUT/DELETE location` (solo con un pedido recogido EN_CAMINO; se borra
+      al entregar o no completar si no lleva otro en camino), `GET deliveries?scope=active|history`
+      (FIFO, sin tokens), `GET deliveries/:orderId`, `accept`, `navigation`, `pickup`,
+      `complete` (DELIVERED + `finances_posted_at`) y `fail` (NOT_RECEIVED). QR
+      `corrientazo:v1:<etapa>:<orderId>:<token>` comparado en tiempo constante; la entrega se
+      bloquea `FOR UPDATE` y el `UPDATE` exige `picked_up_at`/`delivered_at IS NULL`.
+- [x] Novedades: `POST /courier/me/incidents` (desconecta por trigger), `POST …/:id/resolve`
+      (sigue fuera de línea), `GET /courier/me/incidents`.
+- [x] QR por rol: `GET /restaurant/me/orders/:id` → `delivery.pickupQr` desde READY hasta la
+      recogida; `GET /orders/:id` → `delivery.deliveryQr` solo EN_CAMINO.
+- [x] Seguimiento: `GET /orders/:id/courier-location` (solo el cliente del pedido EN_CAMINO; 404 si
+      la posición tiene más de 15 min o no hay).
+- [x] Admin: `PUT /admin/orders/:id/courier` (asignar, retirar con `null` o reasignar; no EN_CAMINO
+      ni terminal; recalcula `delivery_commission_pct`; D-8), `GET/POST/PATCH
+      /admin/courier-companies`, `GET/POST/PATCH /admin/couriers` (alta con la invitación de la
+      Fase 1, teléfono obligatorio y empresa de la lista: hallazgo 47; conectar con novedad es 409:
+      hallazgo 50).
+- [x] Casos NO_RECIBIDO (adelantado de la Fase 8, sin dinero): `GET /admin/delivery-failures?status=`
+      y `POST /admin/delivery-failures/:orderId/resolve` (nota + DELIVERY_FAILURE_RESOLVED).
+- [x] Eventos de dominio después del commit (`delivery.courier-assigned`,
+      `delivery.courier-unassigned`, `delivery.failed`) con un oyente que solo deja constancia en
+      el log; las notificaciones son de la Fase 8.
+- [x] Tablas `courier_company`, `courier`, `courier_incident` y `delivery` (migración generada
+      `LogisticsSchema`); triggers de disponibilidad, de novedad y `updated_at`, y
+      `ix_courier_incident_courier` DESC (`LogisticsTriggers`). Sin datos de referencia (§14).
+- [x] Seeds: la empresa y los cuatro domiciliarios de `createSeed()`, con su posición como última
+      conocida.
+- [ ] Pedidos de demostración en el seed: siguen pendientes (dependen de los pagos, Fase 7).
+- [ ] Los pedidos creados antes de la Fase 6 no tienen `delivery` (el destino no se guardó en otra
+      tabla): no se pueden asignar (409 `DELIVERY_MISSING`).
+
+**Aceptación:** flujo completo checkout → asignación → recogida → entrega con QR; doble escaneo
+simultáneo; dos checkouts simultáneos con un solo domiciliario; D-6, D-8 y D-4; aislamiento entre
+domiciliarios y tokens por rol. **Cumplida** (`test/logistics.e2e-spec.ts`).
 
 ### Fase 7 · Pagos (L)
 - [ ] Puerto `PaymentGateway` (interfaz) + adaptador **Wompi** + adaptador **fake** para desarrollo y pruebas.
@@ -241,13 +276,15 @@ falla; pruebas de todas las transiciones permitidas y prohibidas por rol. **Cump
 ### Fase 8 · Finanzas, reseñas, notificaciones y administración (L)
 - [ ] Finanzas: `GET /restaurant/me/finance` y `GET /courier/me/finance` (bruto, comisión y neto de los pedidos con `finances_posted_at`); `GET /admin/metrics`.
 - [ ] Configuración del admin: nueva `commission_rule` por defecto (global o por ciudad), CRUD de `delivery_fee_tier` (límites positivos y únicos, tarifas enteras ≥ 0).
-- [ ] Proveedores: `POST /admin/restaurants` y `POST /admin/couriers` (crean el usuario, el perfil con la comisión por defecto vigente y, para el restaurante, sus tres servicios inactivos; geocodifican la dirección), `PATCH` de comisión, `PUT …/payout-account` (beneficiario Wompi + cuenta enmascarada; desactiva la anterior), activar o suspender.
+- [ ] Proveedores (`POST /admin/couriers` y `PATCH` de datos y disponibilidad ya existen desde la
+      Fase 6): `POST /admin/restaurants` y `POST /admin/couriers` (crean el usuario, el perfil con la comisión por defecto vigente y, para el restaurante, sus tres servicios inactivos; geocodifican la dirección), `PATCH` de comisión, `PUT …/payout-account` (beneficiario Wompi + cuenta enmascarada; desactiva la anterior), activar o suspender.
 - [ ] Promociones de Corrientazo: CRUD de `platform_promotion`, pausar o activar.
 - [ ] Liquidaciones (`PayoutService`, equivalente a `payoutReadiness`): `GET /admin/payouts?status=` (pedidos entregados con su estado de liquidación y desglose), `POST /admin/orders/:id/delivery-review` (corroborar entrega, evento DELIVERY_REVIEWED), `POST /admin/orders/:id/payouts/:beneficiary/authorize` (copia cuenta, monto y comisión) y `POST …/paid` (`{ wompiReference }`). Eventos PAYOUT_AUTHORIZED y PAYOUT_PAID.
 - [ ] Finanzas del proveedor: neto pendiente y pagado según `provider_payout`.
 - [ ] Admin: listado de pedidos con filtros (restaurante y estado), activar o suspender usuarios, alta de superadministradores.
 - [ ] Reseñas: `POST /orders/:id/review` (solo DELIVERED del propio cliente; subida firmada de hasta 3 fotos), `GET /restaurants/:id/reviews`, `GET /products/:id/reviews`, respuesta y reporte del restaurante, cola de moderación del admin.
-- [ ] Casos NO_RECIBIDO: `GET /admin/delivery-failures`, `POST …/resolve`.
+- [ ] Casos NO_RECIBIDO: `GET /admin/delivery-failures` y `POST …/resolve` ya existen (Fase 6, solo
+      registran la revisión); falta lo que decida D-4 sobre el dinero.
 - [ ] Notificaciones: listeners de eventos de dominio, `GET /notifications`, `POST /notifications/:id/read`, `POST /notifications/read-all`, contador de no leídas.
 - [ ] Endurecimiento opcional: RLS en PostgreSQL, `pg_trgm` + `unaccent` para la búsqueda, rate limiting por IP y usuario.
 
@@ -320,13 +357,13 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 | D-1 | ¿Repositorio separado `corrientazo-api` o monorepo (pnpm workspaces) con el frontend? | 0 |
 | ~~D-2~~ | **Resuelta: Wompi** (el frontend ya lo usa). Queda por confirmar si se usa el widget o el checkout web, y si se tokenizan tarjetas | 7 |
 | ~~D-3~~ | **Resuelta provisionalmente: línea recta (haversine) detrás de un puerto** (`DistanceService`). La dirección guarda latitud y longitud que envía el frontend; sin geocodificación. Queda abierto pasar a distancias por ruta (Google Routes con clave de servidor u OSRM propio): solo cambia el adaptador | 4 |
-| D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? | 6 |
-| D-5 | ¿El domiciliario puede rechazar una asignación? | 6 |
+| D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? **Pendiente; implementado provisionalmente:** no se mueve nada automáticamente (sin reembolso, sin devolver inventario, sin `finances_posted_at`, sin tocar pagos). El caso queda pendiente de revisión (`delivery.failed_at` sin `failure_resolved_at`); el admin lo ve en `GET /admin/delivery-failures` y lo marca revisado con una nota (`POST …/resolve`, evento DELIVERY_FAILURE_RESOLVED). Quién asume el costo y el movimiento de dinero quedan para las Fases 7 y 8. Código: `CourierDeliveriesService.fail` y `DeliveryFailuresService` (`src/modules/logistics/`) | 6 |
+| D-5 | ¿El domiciliario puede rechazar una asignación? **Pendiente; implementado provisionalmente:** no puede (como el frontend, hallazgo 7). Si no puede hacer el pedido, reporta una novedad (`POST /courier/me/incidents`, lo desconecta) y el admin reasigna (`PUT /admin/orders/:id/courier`). Reportar la novedad no retira sus pedidos. Código: `CourierDeliveriesService.accept` | 6 |
 | ~~D-6~~ | **Resuelta: sí.** Al rechazar o cancelar se devuelve el stock una sola vez, se libera la entrega y se avisa al domiciliario asignado (lo que depende de domiciliarios llega en la Fase 6 por `OrderLifecycleHooks` y `order.status-changed`) | 5 |
 | ~~D-7~~ | **Resuelta por el frontend:** la comisión se calcula antes del descuento y el descuento de plataforma sale de ella | 5 |
 | ~~D-10~~ | **Resuelta: fecha de la compra** (en Bogotá), también en pedidos programados, para las promociones de Corrientazo y las del restaurante. La cotización muestra los mismos descuentos que aplica el checkout | 5 |
 | D-11 | ¿Se conserva la billetera de tarjetas si el checkout ya no la usa? | 7 |
-| D-8 | ¿El admin puede asignar un domiciliario no disponible o con novedad? | 6 |
+| D-8 | ¿El admin puede asignar un domiciliario no disponible o con novedad? **Pendiente; implementado provisionalmente:** no. `PUT /admin/orders/:id/courier` responde 409 `COURIER_UNAVAILABLE` (fuera de línea o cuenta suspendida), `COURIER_HAS_INCIDENT` o `COURIER_OTHER_CITY`. Conectar a un domiciliario con novedad también es 409 (`trg_courier_availability_guard` lo respalda). Código: `CourierAssignmentService` (`src/modules/logistics/admin/`) | 6 |
 | D-9 | ¿Se cobra el domicilio en el mismo cobro que la comida (`deliveryPaidWithFood`)? | 7 |
 
 ## 10. Definición de terminado (por historia)

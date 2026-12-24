@@ -29,7 +29,9 @@ function setup(status: OrderStatus | null, affected = 1) {
   const dataSource = {
     transaction: vi.fn((work: (m: typeof manager) => unknown) => work(manager)),
   } as unknown as DataSource
-  const hooks = { orderReleased: vi.fn().mockResolvedValue(undefined) }
+  const hooks = {
+    statusChanged: vi.fn().mockResolvedValue([{ name: 'delivery.x', payload: { orderId: 'o1' } }]),
+  }
   const events = { emit: vi.fn() }
   const service = new OrderTransitionsService(
     dataSource,
@@ -63,11 +65,18 @@ describe('OrderTransitionsService', () => {
       actorUserId: 'u-r',
       description: 'Estado: Confirmado',
     })
-    expect(hooks.orderReleased).not.toHaveBeenCalled()
+    expect(hooks.statusChanged).toHaveBeenCalledWith(manager, {
+      orderId: 'o1',
+      from: 'PENDING',
+      to: 'CONFIRMED',
+      actorUserId: 'u-r',
+    })
     expect(events.emit).toHaveBeenCalledWith(
       ORDER_EVENTS.statusChanged,
       expect.objectContaining({ orderId: 'o1', from: 'PENDING', to: 'CONFIRMED' }),
     )
+    // Los eventos del gancho (logística) también salen después del commit.
+    expect(events.emit).toHaveBeenCalledWith('delivery.x', { orderId: 'o1' })
   })
 
   it.each([
@@ -83,7 +92,12 @@ describe('OrderTransitionsService', () => {
       )
       expect(manager.query).toHaveBeenCalledTimes(1) // lee las cantidades por producto
       expect(manager.createQueryBuilder).toHaveBeenCalledTimes(2) // estado + un producto
-      expect(hooks.orderReleased).toHaveBeenCalledWith(manager, { orderId: 'o1', status: to })
+      expect(hooks.statusChanged).toHaveBeenCalledWith(manager, {
+        orderId: 'o1',
+        from: 'PENDING',
+        to,
+        actorUserId: actor.id,
+      })
     },
   )
 
@@ -114,7 +128,7 @@ describe('OrderTransitionsService', () => {
       service.transition('o1', 'CANCELLED', customer, { customerId: 'c1' }),
     ).rejects.toMatchObject({ code: 'ORDER_CONCURRENT_UPDATE' })
     expect(manager.insert).not.toHaveBeenCalled()
-    expect(hooks.orderReleased).not.toHaveBeenCalled()
+    expect(hooks.statusChanged).not.toHaveBeenCalled()
     expect(events.emit).not.toHaveBeenCalled()
   })
 })

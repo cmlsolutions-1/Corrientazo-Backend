@@ -1,8 +1,7 @@
-import { Injectable } from '@nestjs/common'
 import type { EntityManager } from 'typeorm'
 import type { OrderStatus } from './entities/customer-order.entity.js'
 
-/** Destino copiado del checkout: lo que necesitará `delivery` (schema.sql §8). */
+/** Destino copiado del checkout: lo que guarda `delivery` (schema.sql §8). */
 export interface OrderDestination {
   cityId: string
   addressLabel: string
@@ -18,33 +17,43 @@ export interface CreatedOrder {
   orderId: string
   restaurantId: string
   deliveryFee: bigint
+  /** Domiciliario elegido por `DispatchService` dentro de la transacción del checkout. */
+  courierId: string | null
   destination: OrderDestination
 }
 
 /**
- * Punto de extensión dentro de la transacción del pedido, para lo que depende de tablas de fases
- * siguientes. Se ejecuta en la misma transacción (`manager`): si falla, no queda nada a medias.
- * - Fase 6 (logística): crear `delivery` con el destino y asignar domiciliario; al rechazar o
- *   cancelar, liberar la entrega (D-6).
+ * Evento de dominio que el módulo del gancho quiere emitir **después del commit** (si la transacción
+ * falla, no se emite). Lo emite quien abrió la transacción.
+ */
+export interface DeferredEvent {
+  name: string
+  payload: object
+}
+
+export interface OrderStatusChange {
+  orderId: string
+  from: OrderStatus
+  to: OrderStatus
+  actorUserId: string
+}
+
+/**
+ * Punto de extensión dentro de la transacción del pedido, para lo que vive en otros módulos. Se
+ * ejecuta en la misma transacción (`manager`): si falla, no queda nada a medias.
+ * - Fase 6 (logística, `DeliveryLifecycleHooks`): crear `delivery` y asignar el domiciliario;
+ *   generar el QR de recogida en READY; liberar la entrega al rechazar o cancelar (D-6).
  * - Fase 7 (pagos): crear `order_payment` FOOD y DELIVERY en PENDING.
  */
 export abstract class OrderLifecycleHooks {
-  abstract ordersCreated(manager: EntityManager, orders: readonly CreatedOrder[]): Promise<void>
-
-  abstract orderReleased(
+  abstract ordersCreated(
     manager: EntityManager,
-    order: { orderId: string; status: OrderStatus },
-  ): Promise<void>
-}
+    orders: readonly CreatedOrder[],
+  ): Promise<DeferredEvent[]>
 
-/** Implementación de la Fase 5: aún no existen `delivery` ni `order_payment`. */
-@Injectable()
-export class NoopOrderLifecycleHooks extends OrderLifecycleHooks {
-  ordersCreated(): Promise<void> {
-    return Promise.resolve()
-  }
-
-  orderReleased(): Promise<void> {
-    return Promise.resolve()
-  }
+  /** Cada transición de `OrderTransitionsService` (restaurante y cliente). */
+  abstract statusChanged(
+    manager: EntityManager,
+    change: OrderStatusChange,
+  ): Promise<DeferredEvent[]>
 }

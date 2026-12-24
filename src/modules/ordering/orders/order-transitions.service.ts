@@ -5,11 +5,11 @@ import type { DataSource, EntityManager } from 'typeorm'
 import type { AuthenticatedUser } from '../../../common/auth/auth.decorators.js'
 import { Product } from '../../catalog/entities/product.entity.js'
 import { CustomerOrder, type OrderStatus } from '../entities/customer-order.entity.js'
-import { OrderEvent } from '../entities/order-event.entity.js'
 import { ORDER_EVENTS, OrderStatusChangedEvent } from '../events/order-events.js'
 import { OrderLifecycleHooks } from '../order-lifecycle.hooks.js'
 import { canTransition, RELEASING_STATUSES, STATUS_LABEL } from '../order-state-machine.js'
 import { OrderingErrors } from '../ordering.errors.js'
+import { applyStatusChange } from './order-status-change.js'
 
 /** A qué pedidos tiene acceso quien pide la transición (un pedido ajeno responde 404). */
 export type OrderScope = { customerId: string } | { restaurantId: string }
@@ -17,11 +17,10 @@ export type OrderScope = { customerId: string } | { restaurantId: string }
 /**
  * Aplica una transición de `OrderStateMachine` en una transacción:
  * 1. valida la transición para el rol;
- * 2. cambia el estado con bloqueo optimista (`WHERE status = :de AND version = :v`): de dos
- *    peticiones simultáneas, solo una cambia el pedido y la otra recibe 409;
- * 3. registra el evento STATUS_CHANGED;
- * 4. con REJECTED o CANCELLED (D-6): devuelve el inventario una sola vez (`stock_released_at`) y
- *    libera la entrega (punto de extensión de la Fase 6).
+ * 2. cambia el estado con bloqueo optimista y registra STATUS_CHANGED (`applyStatusChange`);
+ * 3. con REJECTED o CANCELLED (D-6): devuelve el inventario una sola vez (`stock_released_at`);
+ * 4. avisa a `OrderLifecycleHooks.statusChanged` (logística: QR de recogida en READY y liberar la
+ *    entrega al rechazar o cancelar).
  * Después del commit emite `order.status-changed`.
  */
 @Injectable()
@@ -38,26 +37,21 @@ export class OrderTransitionsService {
     actor: Pick<AuthenticatedUser, 'id' | 'role'>,
     scope: OrderScope,
   ): Promise<void> {
-    const { order, from } = await this.dataSource.transaction(async (manager) => {
+    const { order, from, deferred } = await this.dataSource.transaction(async (manager) => {
       const order = await manager.findOne(CustomerOrder, { where: { id: orderId, ...scope } })
       if (!order) throw OrderingErrors.orderNotFound()
       if (!canTransition(order.status, to, actor.role)) {
         throw OrderingErrors.invalidTransition(transitionMessage(order.status, to, actor.role))
       }
-      await this.changeStatus(manager, order, to)
-      await manager.insert(OrderEvent, {
+      await applyStatusChange(manager, order, to, actor.id)
+      if (RELEASING_STATUSES.includes(to)) await releaseStock(manager, order.id)
+      const deferred = await this.hooks.statusChanged(manager, {
         orderId: order.id,
-        eventType: 'STATUS_CHANGED',
-        fromStatus: order.status,
-        toStatus: to,
+        from: order.status,
+        to,
         actorUserId: actor.id,
-        description: `Estado: ${STATUS_LABEL[to]}`,
       })
-      if (RELEASING_STATUSES.includes(to)) {
-        await releaseStock(manager, order.id)
-        await this.hooks.orderReleased(manager, { orderId: order.id, status: to })
-      }
-      return { order, from: order.status }
+      return { order, from: order.status, deferred }
     })
 
     this.events.emit(
@@ -73,29 +67,7 @@ export class OrderTransitionsService {
         actor.role,
       ),
     )
-  }
-
-  private async changeStatus(
-    manager: EntityManager,
-    order: CustomerOrder,
-    to: OrderStatus,
-  ): Promise<void> {
-    const releasing = RELEASING_STATUSES.includes(to)
-    const result = await manager
-      .createQueryBuilder()
-      .update(CustomerOrder)
-      .set({
-        status: to,
-        version: () => 'version + 1',
-        ...(releasing ? { stockReleasedAt: () => 'now()' } : {}),
-      })
-      .where('id = :id AND status = :from AND version = :version', {
-        id: order.id,
-        from: order.status,
-        version: order.version,
-      })
-      .execute()
-    if (result.affected !== 1) throw OrderingErrors.concurrentUpdate()
+    for (const event of deferred) this.events.emit(event.name, event.payload)
   }
 }
 

@@ -133,6 +133,8 @@ export class QuoteGroupDto {
   @ApiProperty({ example: '33600', description: 'subtotal + domicilio − descuentos' })
   total: string
   @ApiProperty({ type: QuoteAvailabilityDto }) availability: QuoteAvailabilityDto
+  @ApiProperty({ description: 'Hay un domiciliario disponible para recoger (RN-06)' })
+  courierAvailable: boolean
   @ApiProperty({ type: BlockerDto, isArray: true }) blockers: BlockerDto[]
 }
 

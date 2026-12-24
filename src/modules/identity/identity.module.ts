@@ -62,5 +62,7 @@ import { UsersService } from './users/users.service.js'
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
+  // Alta de domiciliarios (logística) con la misma invitación.
+  exports: [UsersService],
 })
 export class IdentityModule {}

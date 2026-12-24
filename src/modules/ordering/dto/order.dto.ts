@@ -10,6 +10,10 @@ import {
   MEAL_SERVICES,
   type MealService,
 } from '../../restaurants/entities/restaurant-meal-service.entity.js'
+import {
+  ASSIGNMENT_STATUSES,
+  type AssignmentStatus,
+} from '../../logistics/entities/delivery.entity.js'
 import { ORDER_STATUSES, type OrderStatus } from '../entities/customer-order.entity.js'
 import { ORDER_EVENT_TYPES, type OrderEventType } from '../entities/order-event.entity.js'
 
@@ -69,10 +73,36 @@ export class CustomerOrderSummaryDto {
   @ApiProperty({ format: 'date-time' }) createdAt: string
 }
 
+export class OrderCourierDto {
+  @ApiProperty({ example: 'Juan David' }) name: string
+}
+
+/** La entrega vista por el cliente. */
+export class CustomerOrderDeliveryDto {
+  @ApiProperty({ enum: ASSIGNMENT_STATUSES }) assignmentStatus: AssignmentStatus
+  @ApiProperty({ type: OrderCourierDto, nullable: true }) courier: OrderCourierDto | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) pickedUpAt: string | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) deliveredAt: string | null
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'corrientazo:v1:delivery:<orderId>:<token>',
+    description:
+      'QR de entrega que el cliente muestra al domiciliario. Solo mientras va EN_CAMINO.',
+  })
+  deliveryQr: string | null
+}
+
 export class CustomerOrderDetailDto extends CustomerOrderSummaryDto {
   @ApiProperty({ type: OrderItemDto, isArray: true }) items: OrderItemDto[]
   @ApiProperty({ type: OrderEventDto, isArray: true, description: 'Historial, del más antiguo' })
   history: OrderEventDto[]
+  @ApiProperty({
+    type: CustomerOrderDeliveryDto,
+    nullable: true,
+    description: 'null en pedidos creados antes de la logística',
+  })
+  delivery: CustomerOrderDeliveryDto | null
 }
 
 export class OrderCustomerDto {
@@ -97,9 +127,25 @@ export class RestaurantOrderSummaryDto {
   @ApiProperty({ format: 'date-time' }) createdAt: string
 }
 
+/** La entrega vista por el restaurante. */
+export class RestaurantOrderDeliveryDto {
+  @ApiProperty({ enum: ASSIGNMENT_STATUSES }) assignmentStatus: AssignmentStatus
+  @ApiProperty({ type: OrderCourierDto, nullable: true }) courier: OrderCourierDto | null
+  @ApiProperty({ type: String, format: 'date-time', nullable: true }) pickedUpAt: string | null
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'corrientazo:v1:pickup:<orderId>:<token>',
+    description: 'QR de recogida que el restaurante muestra. Desde READY hasta que se recoge.',
+  })
+  pickupQr: string | null
+}
+
 export class RestaurantOrderDetailDto extends RestaurantOrderSummaryDto {
   @ApiProperty({ type: OrderItemDto, isArray: true }) items: OrderItemDto[]
   @ApiProperty({ type: OrderEventDto, isArray: true }) history: OrderEventDto[]
+  @ApiProperty({ type: RestaurantOrderDeliveryDto, nullable: true })
+  delivery: RestaurantOrderDeliveryDto | null
 }
 
 export class CustomerOrderPageDto {
