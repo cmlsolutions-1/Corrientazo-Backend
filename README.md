@@ -8,12 +8,18 @@ domiciliarios y un administrador. NestJS + TypeORM + PostgreSQL.
   [decisiones arquitectónicas](docs/database/05-decisiones-arquitectonicas.md).
 - Plan de trabajo, fases, endpoints y decisiones pendientes: [`spec/plan-backend.md`](spec/plan-backend.md).
 
-Estado: **Fase 3 (catálogo y oferta) terminada**. Existen `GET /v1/health`, la autenticación
-(`/v1/auth/*`), el perfil propio (`/v1/me`), la invitación de proveedores
-(`/v1/admin/users/invitations`), el catálogo de ciudades y restaurantes con su disponibilidad
-horaria, la configuración del restaurante propio (`/v1/restaurant/me`), el catálogo público de
-productos y promociones, y la gestión de productos, promociones y menú al gusto del restaurante
-(`/v1/restaurant/me/*`). El resto de módulos llega en las fases siguientes.
+Estado: **Fase 4 (cuenta del cliente y carrito) terminada**, salvo la billetera (pendiente de
+D-11). Existen:
+
+- `GET /v1/health`, la autenticación (`/v1/auth/*`) y el perfil propio (`/v1/me`);
+- la invitación de proveedores (`/v1/admin/users/invitations`);
+- el catálogo de ciudades y restaurantes con su disponibilidad horaria;
+- la configuración del restaurante propio (`/v1/restaurant/me`);
+- el catálogo público de productos y promociones, y la gestión de productos, promociones y menú
+  al gusto del restaurante (`/v1/restaurant/me/*`);
+- las direcciones del cliente (`/v1/me/addresses`), el carrito y su cotización (`/v1/cart`).
+
+El resto de módulos llega en las fases siguientes.
 
 ## Autenticación
 
@@ -96,6 +102,75 @@ productos y promociones, y la gestión de productos, promociones y menú al gust
 - `imageUrl` recibe una URL http(s). La subida de archivos (S3) es de la Fase 8.
 - `stock` es un valor absoluto, editado bajo bloqueo de fila. El descuento por pedido es del
   checkout (Fase 5).
+
+## Cuenta del cliente y carrito
+
+Todo es solo para el rol **CUSTOMER** (otro rol: 403). Una dirección o una línea de otro cliente
+responde **404**.
+
+| Endpoint                                              | Qué hace                                                                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET/POST /v1/me/addresses`, `GET/PATCH/DELETE …/:id` | Direcciones propias; `isDefault: true` la vuelve principal                                                               |
+| `GET /v1/cart`                                        | Carrito con precios vigentes; las líneas no disponibles salen marcadas                                                   |
+| `POST /v1/cart/items`                                 | Agrega `PRODUCT` (`productId`), `PROMOTION` (`promotionId`) o `CUSTOM_MEAL` (`restaurantId`, `mealService`, `optionIds`) |
+| `PATCH/DELETE /v1/cart/items/:id`                     | Cambia cantidad o nota; quita la línea                                                                                   |
+| `GET /v1/cart/quote?addressId=&mode=&requestedFor=`   | Vista previa del checkout por restaurante y motivos de bloqueo                                                           |
+
+**Direcciones**
+
+- La ciudad sale del catálogo (`INVALID_CITY` si no está activa).
+- La ubicación (`latitude` y `longitude`, ambas o ninguna) la marca el cliente en el mapa; no hay
+  geocodificación de texto (D-3).
+- Siempre hay una sola principal: la primera dirección lo es, marcar otra quita la anterior en la
+  misma transacción (serializada por cliente) y al borrar la principal pasa a serlo la más antigua.
+  Desmarcarla es 409 `DEFAULT_ADDRESS_REQUIRED`.
+- El borrado es físico (ADR-19: el pedido guarda su copia).
+
+**Carrito**
+
+- **El precio lo calcula siempre el servidor**:
+  - producto: `PricingService`, con su promoción ligada vigente;
+  - promoción independiente: su precio promocional;
+  - comida al gusto: la suma de sus opciones.
+
+  Un precio en el cuerpo es 400 (campo no permitido). `unitPrice` guarda el precio visto al
+  agregar; `currentUnitPrice` y `priceChanged` muestran el vigente, que es el que suman el
+  subtotal y la cotización.
+
+- **Producto:** exige lo mismo que el botón "Agregar" del frontend:
+  - visible (si no, 404);
+  - restaurante abierto, no agotado y con inventario para la cantidad elegida (si no, 409);
+  - disponible ahora o programable (`allowsScheduling` y el servicio activo).
+
+  Si ya estaba en el carrito, suma la cantidad y toma el precio vigente. Lo mismo vale para una
+  promoción independiente. Una promoción ligada se agrega como su producto (400
+  `LINKED_PROMOTION`).
+
+- **Comida al gusto:** al menos una opción, todas activas, del restaurante y del servicio elegido
+  (400 `INVALID_CUSTOM_MEAL`). El frontend no define grupos obligatorios ni mínimos o máximos por
+  grupo. Cada comida al gusto es una línea nueva.
+- **Líneas que dejan de estar disponibles:** si un producto se agota, se oculta o le falta
+  inventario, o si una promoción vence, una opción se desactiva o el restaurante cierra, la línea
+  no desaparece. Sale con `available: false` e `issue` y no suma al subtotal. El bloqueo
+  definitivo es del checkout (Fase 5).
+
+**Cotización**
+
+- `mode` es `ASAP` (por defecto, se evalúa ahora) o `SCHEDULED`, que exige `requestedFor` (ISO 8601).
+- Por restaurante devuelve:
+  - el subtotal a precio vigente;
+  - la distancia en **línea recta** (haversine, detrás del puerto `DistanceService`; D-3), con
+    2 decimales;
+  - la tarifa de domicilio por tramos (`delivery_fee_tier`: los de la ciudad del restaurante o,
+    si no tiene, los globales; el límite del tramo está incluido; más allá del último, fuera de
+    cobertura);
+  - la disponibilidad (`AvailabilityService`) en el momento pedido;
+  - sus motivos de bloqueo.
+- Motivos, en el orden en que el frontend los avisa: `ADDRESS_REQUIRED`, `CART_EMPTY`,
+  `RESTAURANT_CLOSED`, `CITY_MISMATCH`, `SCHEDULE_TOO_SOON` (`minNoticeMinutes`),
+  `SCHEDULE_TOO_FAR` (`maxScheduleDays`), `OUTSIDE_SCHEDULE`, `ADDRESS_WITHOUT_LOCATION`,
+  `OUT_OF_COVERAGE` e `ITEMS_UNAVAILABLE`. `blocker` es el principal.
+- Aún no incluye el domiciliario disponible (Fase 6) ni las promociones de plataforma (Fase 5).
 
 ## Requisitos
 
@@ -201,6 +276,9 @@ desarrollo y obligatorias con `NODE_ENV=production`.
 | `1798126667524-CatalogSchema`             | generada | `allergen`, `product`, `product_ingredient`, `product_allergen`, `promotion`, `menu_option_group`, `custom_menu_option` |
 | `1798126700000-CatalogTriggers`           | a mano   | Triggers `trg_<tabla>_updated_at` de `product`, `promotion` y `custom_menu_option`                                      |
 | `1798126800000-ReferenceMenuOptionGroups` | de datos | Los 23 grupos del menú al gusto (`groupsByService` del frontend)                                                        |
+| `1798141028087-CustomerAccountSchema`     | generada | `customer_address`, `cart`, `cart_item`, `cart_item_option`, `delivery_fee_tier`                                        |
+| `1798141100000-CustomerAccountTriggers`   | a mano   | Triggers `trg_<tabla>_updated_at` de esas tablas y `uq_delivery_fee_tier` como UNIQUE NULLS NOT DISTINCT                |
+| `1798141200000-ReferenceDeliveryFeeTiers` | de datos | Los 5 tramos globales de la tarifa de domicilio (`config.rates`)                                                        |
 
 Seeds: `npm run seed` siembra **solo datos de demostración**, nunca de referencia (esos están en
 las migraciones de datos). Solo inserta en tablas que ya existen. Hoy siembra:
@@ -210,10 +288,14 @@ las migraciones de datos). Solo inserta en tablas que ya existen. Hoy siembra:
   servicios y franjas;
 - los 24 productos, con sus ingredientes y alérgenos;
 - las 2 promociones independientes de Cocina de Doña María;
-- sus 20 opciones del menú al gusto.
+- sus 20 opciones del menú al gusto;
+- las 2 direcciones de Camila (`cliente@corrientazo.demo`): Casa (principal) y Oficina, con las
+  coordenadas que ya trae el frontend;
+- un carrito vacío por cliente demo.
 
 Es idempotente y no sobrescribe lo editado: las franjas de un servicio solo se siembran al crearlo,
-y los ingredientes y alérgenos, al crear el producto. Los datos de fases futuras (domiciliarios)
+los ingredientes y alérgenos, al crear el producto, y una dirección sembrada no se impone como
+principal si el cliente ya eligió otra. Los datos de fases futuras (domiciliarios)
 están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
 
 ## Estructura
@@ -231,6 +313,7 @@ están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
 │   ├── common/
 │   │   ├── auth/           # JwtAuthGuard, RolesGuard, @Public(), @Roles(), @CurrentUser()
 │   │   ├── errors/         # DomainException, filtro global y errores de PostgreSQL
+│   │   ├── geo/            # Puerto DistanceService y adaptador haversine (D-3)
 │   │   ├── logging/        # pino con id por petición (X-Request-Id)
 │   │   ├── mail/           # Puerto MailService y adaptador de desarrollo
 │   │   ├── pagination/     # PageQueryDto (limit/offset) y forma de página
@@ -241,7 +324,7 @@ están en `demo-data.ts` y `pending-phase-seeds.ts`, sin ejecutarse.
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 

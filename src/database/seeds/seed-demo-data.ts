@@ -4,6 +4,7 @@ import { DEMO_PASSWORD, demoUsers } from './demo-data.js'
 import { demoId } from './demo-id.js'
 import { insertReturningCount } from './insert-returning-count.js'
 import { seedCustomMenuOptions, seedProducts, seedPromotions } from './seed-catalog.js'
+import { seedAddresses, seedCarts } from './seed-customer-account.js'
 import { loadCityIds, seedRestaurants, seedServices } from './seed-restaurants.js'
 
 export type PasswordHasher = (plain: string) => Promise<string>
@@ -20,6 +21,8 @@ export interface SeedSummary {
   products: number
   promotions: number
   customMenuOptions: number
+  addresses: number
+  carts: number
 }
 
 /**
@@ -35,13 +38,28 @@ export async function seedDemoData(
     // Fase 1 (identidad).
     const users = await seedUsers(manager, hashPassword)
     // Fase 2 (restaurantes; las ciudades son datos de referencia de las migraciones).
-    const restaurants = await seedRestaurants(manager, await loadCityIds(manager))
+    const cityIds = await loadCityIds(manager)
+    const restaurants = await seedRestaurants(manager, cityIds)
     const { services, schedules } = await seedServices(manager)
-    // Fase 3 (catálogo). Las fases siguientes agregan aquí sus seeds (pending-phase-seeds.ts).
+    // Fase 3 (catálogo).
     const products = await seedProducts(manager)
     const promotions = await seedPromotions(manager)
     const customMenuOptions = await seedCustomMenuOptions(manager)
-    return { users, restaurants, services, schedules, products, promotions, customMenuOptions }
+    // Fase 4 (cuenta del cliente). Las fases siguientes agregan aquí sus seeds
+    // (pending-phase-seeds.ts).
+    const addresses = await seedAddresses(manager, cityIds)
+    const carts = await seedCarts(manager)
+    return {
+      users,
+      restaurants,
+      services,
+      schedules,
+      products,
+      promotions,
+      customMenuOptions,
+      addresses,
+      carts,
+    }
   })
 }
 

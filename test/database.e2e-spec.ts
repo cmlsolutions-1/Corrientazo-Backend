@@ -1,5 +1,7 @@
 import type { DataSource } from 'typeorm'
+import { ReferenceMenuOptionGroups1798126800000 } from '../src/database/migrations/1798126800000-ReferenceMenuOptionGroups.js'
 import {
+  demoAddresses,
   demoCustomMenuOptions,
   demoProducts,
   demoPromotions,
@@ -13,13 +15,18 @@ import {
   type TestDatabase,
 } from './support/test-database.js'
 
-/** Tablas creadas hasta la Fase 3 (catálogo). Crece fase a fase. */
+/** Tablas creadas hasta la Fase 4 (cuenta del cliente y carrito). Crece fase a fase. */
 const EXPECTED_TABLES = [
   'allergen',
   'app_user',
   'auth_refresh_token',
+  'cart',
+  'cart_item',
+  'cart_item_option',
   'city',
   'custom_menu_option',
+  'customer_address',
+  'delivery_fee_tier',
   'menu_option_group',
   'password_reset_token',
   'product',
@@ -35,8 +42,12 @@ const EXPECTED_TABLES = [
 /** Tablas con `updated_at`: cada una tiene su trigger `trg_<tabla>_updated_at` (schema.sql §13). */
 const UPDATED_AT_TABLES = [
   'app_user',
+  'cart',
+  'cart_item',
   'city',
   'custom_menu_option',
+  'customer_address',
+  'delivery_fee_tier',
   'product',
   'promotion',
   'restaurant',
@@ -110,6 +121,18 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       { meal_service: 'DINNER', n: '8' },
       { meal_service: 'LUNCH', n: '9' },
     ])
+    const tiers = await dataSource.query<
+      Array<{ city_id: string | null; max_km: string; fee: string }>
+    >('SELECT city_id, max_km, fee FROM delivery_fee_tier ORDER BY max_km')
+    expect(tiers).toEqual(
+      [
+        ['2.00', '4000'],
+        ['4.00', '5000'],
+        ['6.00', '6000'],
+        ['8.00', '7000'],
+        ['10.00', '8000'],
+      ].map(([max_km, fee]) => ({ city_id: null, max_km, fee })),
+    )
     // Sin datos de demostración: el seed no los siembra aquí.
     expect(await count(dataSource, 'SELECT count(*) AS n FROM restaurant')).toBe(0)
     expect(await count(dataSource, 'SELECT count(*) AS n FROM allergen')).toBe(0)
@@ -186,8 +209,52 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         'ck_custom_menu_option_price',
         'custom_menu_option_restaurant_id_fkey',
         'custom_menu_option_option_group_id_fkey',
+        'ck_customer_address_coords',
+        'ck_customer_address_text',
+        'customer_address_user_id_fkey',
+        'customer_address_city_id_fkey',
+        'uq_cart_user',
+        'cart_user_id_fkey',
+        'ck_cart_item_type',
+        'ck_cart_item_meal',
+        'ck_cart_item_quantity',
+        'ck_cart_item_price',
+        'ck_cart_item_kind',
+        'cart_item_cart_id_fkey',
+        'cart_item_product_id_fkey',
+        'cart_item_promotion_id_fkey',
+        'cart_item_restaurant_id_fkey',
+        'pk_cart_item_option',
+        'cart_item_option_cart_item_id_fkey',
+        'cart_item_option_custom_menu_option_id_fkey',
+        'ck_delivery_fee_tier_km',
+        'ck_delivery_fee_tier_fee',
+        'uq_delivery_fee_tier',
+        'delivery_fee_tier_city_id_fkey',
       ]),
     )
+  })
+
+  it('los índices únicos parciales y NULLS NOT DISTINCT de la Fase 4 son los de schema.sql', async () => {
+    const { dataSource } = database
+    const indexes = await dataSource.query<Array<{ indexname: string; indexdef: string }>>(
+      `SELECT indexname, indexdef FROM pg_indexes
+       WHERE indexname IN ('uq_customer_address_default', 'uq_cart_item_product', 'uq_cart_item_promotion')
+       ORDER BY indexname`,
+    )
+    expect(indexes.map((row) => row.indexdef.replace(/.* USING btree /, ''))).toEqual([
+      '(cart_id, product_id) WHERE (product_id IS NOT NULL)',
+      '(cart_id, promotion_id) WHERE (promotion_id IS NOT NULL)',
+      '(user_id) WHERE is_default',
+    ])
+    const [tier] = await dataSource.query<Array<{ def: string }>>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'uq_delivery_fee_tier'`,
+    )
+    expect(tier.def).toBe('UNIQUE NULLS NOT DISTINCT (city_id, max_km)')
+    // Dos tramos globales con el mismo max_km chocan aunque city_id sea NULL.
+    await expect(
+      dataSource.query(`INSERT INTO delivery_fee_tier (city_id, max_km, fee) VALUES (NULL, 2, 1)`),
+    ).rejects.toMatchObject({ driverError: { code: '23505', constraint: 'uq_delivery_fee_tier' } })
   })
 
   it('el trigger mantiene updated_at en los UPDATE en SQL', async () => {
@@ -218,6 +285,8 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       products: demoProducts.length,
       promotions: demoPromotions.length,
       customMenuOptions: demoCustomMenuOptions.length,
+      addresses: demoAddresses.length,
+      carts: demoUsers.filter((user) => user.role === 'CUSTOMER').length,
     })
     expect(await seedDemoData(dataSource, fastHasher)).toEqual({
       users: 0,
@@ -227,7 +296,13 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       products: 0,
       promotions: 0,
       customMenuOptions: 0,
+      addresses: 0,
+      carts: 0,
     })
+    const defaults = await dataSource.query<Array<{ label: string }>>(
+      'SELECT label FROM customer_address WHERE is_default',
+    )
+    expect(defaults).toEqual([{ label: 'Casa' }])
     expect(await count(dataSource, 'SELECT count(*) AS n FROM app_user')).toBe(demoUsers.length)
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(3)
     expect(await count(dataSource, 'SELECT count(*) AS n FROM product_ingredient')).toBe(
@@ -253,6 +328,21 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
          VALUES (${restaurantId}, 'Sin datos', 1000, '2026-01-01', '2026-01-02')`,
       ),
     ).rejects.toMatchObject({ driverError: { code: '23514', constraint: 'ck_promotion_kind' } })
+  })
+
+  it('el carrito respeta ck_cart_item_kind y una sola dirección principal por cliente', async () => {
+    const { dataSource } = database
+    await expect(
+      dataSource.query(
+        `INSERT INTO cart_item (cart_id, item_type, product_id, meal_service, quantity, unit_price)
+         SELECT c.id, 'PRODUCT', p.id, 'LUNCH', 1, 1000 FROM cart c, product p LIMIT 1`,
+      ),
+    ).rejects.toMatchObject({ driverError: { code: '23514', constraint: 'ck_cart_item_kind' } })
+    await expect(
+      dataSource.query(`UPDATE customer_address SET is_default = true WHERE label = 'Oficina'`),
+    ).rejects.toMatchObject({
+      driverError: { code: '23505', constraint: 'uq_customer_address_default' },
+    })
   })
 
   it('una promoción ligada no puede apuntar al producto de otro restaurante (fk_promotion_product)', async () => {
@@ -303,11 +393,18 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
   })
 
   it('el down de una migración de datos no borra datos de referencia en uso', async () => {
-    // Hay opciones del menú sembradas que usan los grupos: la FK frena el DELETE y la migración
-    // se revierte entera (transacción por migración).
-    await expect(database.dataSource.undoLastMigration()).rejects.toMatchObject({
-      driverError: { code: '23503' },
-    })
+    // Hay opciones del menú sembradas que usan los grupos: la FK frena el DELETE. Se ejecuta el
+    // down en una transacción aparte, como lo haría el CLI, y se revierte.
+    const runner = database.dataSource.createQueryRunner()
+    await runner.startTransaction()
+    try {
+      await expect(new ReferenceMenuOptionGroups1798126800000().down(runner)).rejects.toMatchObject(
+        { driverError: { code: '23503' } },
+      )
+    } finally {
+      await runner.rollbackTransaction()
+      await runner.release()
+    }
     expect(await count(database.dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(23)
   })
 
@@ -319,11 +416,13 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
-    await undo(1) // ReferenceMenuOptionGroups
+    await undo(1) // ReferenceDeliveryFeeTiers
+    expect(await count(dataSource, 'SELECT count(*) AS n FROM delivery_fee_tier')).toBe(0)
+    await undo(3) // CustomerAccountTriggers, CustomerAccountSchema, ReferenceMenuOptionGroups
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 4)
+    await undo(projectMigrations.length - 7)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

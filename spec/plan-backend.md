@@ -41,7 +41,7 @@ proveedores, WhatsApp, cupones de restaurante y aplicación de la capacidad por 
 | Archivos | S3 compatible (MinIO en local) para fotos de reseñas, con URLs firmadas |
 | Tareas programadas | `@nestjs/schedule` (expiración de pagos pendientes, limpieza de tokens) |
 | Pagos | Wompi (widget o checkout web para el recaudo; webhook de eventos con verificación de firma) |
-| Mapas y distancias | Servidor: Google Geocoding + Routes API (o OSRM propio) con una clave **de servidor**, distinta de `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY` del frontend (ver D-3) |
+| Mapas y distancias | **Provisional (D-3):** línea recta (haversine) detrás del puerto `DistanceService` (`src/common/geo`), sin APIs externas; el cliente marca la ubicación de la dirección (latitud y longitud) y no hay geocodificación de texto. Más adelante: Google Routes u OSRM propio con una clave **de servidor**, distinta de `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY` del frontend, cambiando solo el adaptador |
 | QR | Tokens con `crypto.randomBytes(20)`; la imagen se genera en el frontend, nunca en un servicio externo |
 | Contenedores | Docker Compose para local (api, postgres, minio) |
 
@@ -159,13 +159,22 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
 - [ ] Subida de imágenes a S3: Fase 8 (hoy `imageUrl` recibe una URL).
 
 ### Fase 4 · Cuenta del cliente y carrito (M)
-- [ ] Direcciones: CRUD con ciudad del catálogo, una principal, **geocodificación** (ver D-3).
-- [ ] Billetera: listar, agregar (solo enmascarada o tokenizada por la pasarela), borrado lógico.
-- [ ] Carrito: `GET /cart`, `POST /cart/items` (PRODUCT, PROMOTION o CUSTOM_MEAL con `optionIds`),
-      `PATCH /cart/items/:id` (cantidad y nota), `DELETE`. El precio se calcula en el servidor.
-- [ ] `GET /cart/quote?addressId=&mode=&requestedFor=`: vista previa por restaurante (subtotal,
-      tarifa, disponibilidad, domiciliario disponible, motivos de bloqueo). Equivale a
+- [x] Direcciones (`/me/addresses`): CRUD con ciudad del catálogo, una principal (cambio atómico),
+      ubicación marcada en el mapa (D-3, sin geocodificación) y borrado físico (ADR-19).
+- [ ] Billetera: **pendiente de D-11** (no se creó `saved_payment_method`; ninguna tabla de la
+      fase la necesita).
+- [x] Carrito: `GET /cart`, `POST /cart/items` (PRODUCT, PROMOTION o CUSTOM_MEAL con `optionIds`),
+      `PATCH /cart/items/:id` (cantidad y nota), `DELETE`. El precio se calcula en el servidor
+      (`PricingService`); las líneas que dejan de estar disponibles se marcan.
+- [x] `GET /cart/quote?addressId=&mode=&requestedFor=`: vista previa por restaurante (subtotal,
+      distancia, tarifa por tramos, disponibilidad y programación, motivos de bloqueo). Equivale a
       `groups` y `explainWhyCheckoutIsBlocked` del checkout.
+- [ ] Domiciliario disponible en la cotización: depende de `courier` (Fase 6).
+- [ ] Promociones de plataforma en la vista previa: el frontend las muestra; van con el checkout
+      (Fase 5).
+- [x] Tablas `customer_address`, `cart`, `cart_item`, `cart_item_option` y `delivery_fee_tier`
+      (migración generada), triggers y `uq_delivery_fee_tier` NULLS NOT DISTINCT (a mano), tramos
+      globales (migración de datos `ReferenceDeliveryFeeTiers`); seeds de direcciones y carritos.
 
 ### Fase 5 · Checkout y pedidos (L) · núcleo
 - [ ] `POST /checkouts` con `Idempotency-Key`, en **una transacción**:
@@ -284,7 +293,7 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 
 | Riesgo | Impacto | Mitigación |
 |---|---|---|
-| Distancias y geocodificación reales (hoy son ficticias) | Sin tarifa ni asignación correctas | D-3; haversine como respaldo; validar las direcciones al guardarlas |
+| Distancias en línea recta (D-3 provisional) | La distancia real por calles es mayor: tarifa algo baja | Puerto `DistanceService`; pasar a Google Routes u OSRM cambiando el adaptador |
 | Integración con Wompi (sandbox, firmas, webhook) | Retrasa la fase 7 | Puerto `PaymentGateway` + adaptador fake desde la fase 5; corroboración manual como respaldo |
 | Frecuencia de actualizaciones GPS | Carga de escritura en `courier` | Limitar a una actualización cada 10-15 s por domiciliario; mover a Redis si crece |
 | Reglas de negocio no definidas (NO_RECIBIDO, descuentos, rechazo de asignación) | Retrabajo | Lista de decisiones pendientes (sección 9) antes de la fase 5 |
@@ -297,7 +306,7 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 |---|---|---|
 | D-1 | ¿Repositorio separado `corrientazo-api` o monorepo (pnpm workspaces) con el frontend? | 0 |
 | ~~D-2~~ | **Resuelta: Wompi** (el frontend ya lo usa). Queda por confirmar si se usa el widget o el checkout web, y si se tokenizan tarjetas | 7 |
-| D-3 | El frontend usa Google Maps **Embed** solo para mostrar mapas; no sirve para geocodificar ni calcular distancias. ¿Se usa Google Geocoding + Routes API (con costo por uso y clave de servidor) u OSRM propio para las distancias? | 4 |
+| ~~D-3~~ | **Resuelta provisionalmente: línea recta (haversine) detrás de un puerto** (`DistanceService`). La dirección guarda latitud y longitud que envía el frontend; sin geocodificación. Queda abierto pasar a distancias por ruta (Google Routes con clave de servidor u OSRM propio): solo cambia el adaptador | 4 |
 | D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? | 6 |
 | D-5 | ¿El domiciliario puede rechazar una asignación? | 6 |
 | D-6 | ¿Se notifica al domiciliario y se libera la entrega al cancelar o rechazar? (recomendado: sí) | 5 |

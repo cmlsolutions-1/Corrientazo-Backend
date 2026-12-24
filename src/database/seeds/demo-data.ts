@@ -363,6 +363,51 @@ export const demoCustomMenuOptions: DemoCustomMenuOption[] = customMenuRows.map(
   }),
 )
 
+export interface DemoAddress {
+  key: string
+  userKey: string
+  city: string
+  label: string
+  sector: string
+  addressLine: string
+  reference: string
+  latitude: string
+  longitude: string
+  isDefault: boolean
+}
+
+/**
+ * `addresses` de createSeed(): las dos de Camila (u-client), con las coordenadas que ya trae el
+ * frontend (Armenia; a1 queda a ~0,3 km de Cocina de Doña María). Es la principal la primera,
+ * como en el frontend. `routeKey` (distancia simulada) no se usa: la distancia es haversine.
+ */
+export const demoAddresses: DemoAddress[] = [
+  {
+    key: 'a1',
+    userKey: 'u-client',
+    city: 'Armenia',
+    label: 'Casa',
+    sector: 'La Castellana',
+    addressLine: 'Cra. 13 #9-22',
+    reference: 'Portería azul',
+    latitude: '4.536900',
+    longitude: '-75.680300',
+    isDefault: true,
+  },
+  {
+    key: 'a2',
+    userKey: 'u-client',
+    city: 'Armenia',
+    label: 'Oficina',
+    sector: 'Centro',
+    addressLine: 'Calle 18 #15-40',
+    reference: 'Piso 3',
+    latitude: '4.537800',
+    longitude: '-75.674400',
+    isDefault: false,
+  },
+]
+
 export const demoCourierCompanies = [{ key: 'company-rapidos-del-eje', name: 'Rápidos del Eje' }]
 
 export interface DemoCourier {
