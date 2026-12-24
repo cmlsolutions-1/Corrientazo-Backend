@@ -1,0 +1,73 @@
+import { parseEnv } from './env.schema.js'
+
+const base = {
+  DATABASE_URL: 'postgres://user:pass@localhost:5432/db',
+  JWT_ACCESS_SECRET: 'x'.repeat(32),
+  S3_ENDPOINT: 'http://localhost:9000',
+  S3_BUCKET: 'reviews',
+  S3_ACCESS_KEY_ID: 'key',
+  S3_SECRET_ACCESS_KEY: 'secret',
+}
+
+const productionIntegrations = {
+  GOOGLE_CLIENT_ID: 'google-client',
+  GOOGLE_MAPS_SERVER_KEY: 'maps-key',
+  WOMPI_PUBLIC_KEY: 'pub_test',
+  WOMPI_PRIVATE_KEY: 'prv_test',
+  WOMPI_EVENTS_SECRET: 'events',
+  WOMPI_INTEGRITY_SECRET: 'integrity',
+}
+
+describe('parseEnv', () => {
+  it('aplica los valores por defecto en desarrollo', () => {
+    const env = parseEnv(base)
+    expect(env.NODE_ENV).toBe('development')
+    expect(env.PORT).toBe(3001)
+    expect(env.CORS_ORIGINS).toEqual(['http://localhost:3000'])
+    expect(env.JWT_ACCESS_TTL).toBe(15 * 60_000)
+    expect(env.JWT_REFRESH_TTL).toBe(30 * 86_400_000)
+    expect(env.AUTH_THROTTLE_LIMIT).toBe(5)
+    expect(env.S3_FORCE_PATH_STYLE).toBe(true)
+    expect(env.WOMPI_PRIVATE_KEY).toBeUndefined()
+  })
+
+  it('acepta varios orígenes de CORS separados por coma', () => {
+    const env = parseEnv({
+      ...base,
+      CORS_ORIGINS: 'http://localhost:3000, https://app.example.com',
+    })
+    expect(env.CORS_ORIGINS).toEqual(['http://localhost:3000', 'https://app.example.com'])
+  })
+
+  it('trata las variables vacías como ausentes', () => {
+    expect(parseEnv({ ...base, WOMPI_PUBLIC_KEY: '' }).WOMPI_PUBLIC_KEY).toBeUndefined()
+  })
+
+  it('falla si falta una variable obligatoria, sin mostrar valores', () => {
+    const { DATABASE_URL: _omitted, ...rest } = base
+    expect(() => parseEnv({ ...rest, JWT_ACCESS_SECRET: 'corto' })).toThrow(
+      /DATABASE_URL[\s\S]*JWT_ACCESS_SECRET/,
+    )
+    expect(() => parseEnv({ ...rest, JWT_ACCESS_SECRET: 'corto' })).not.toThrow(/corto/)
+  })
+
+  it('rechaza duraciones mal formadas', () => {
+    expect(() => parseEnv({ ...base, JWT_ACCESS_TTL: '15 minutos' })).toThrow(/JWT_ACCESS_TTL/)
+    expect(() => parseEnv({ ...base, JWT_ACCESS_TTL: '0m' })).toThrow(/JWT_ACCESS_TTL/)
+  })
+
+  it('rechaza una DATABASE_URL que no sea de PostgreSQL', () => {
+    expect(() => parseEnv({ ...base, DATABASE_URL: 'mysql://localhost/db' })).toThrow(
+      /DATABASE_URL/,
+    )
+  })
+
+  it('exige las integraciones de fases posteriores en producción', () => {
+    expect(() => parseEnv({ ...base, NODE_ENV: 'production' })).toThrow(
+      /WOMPI_PRIVATE_KEY: es obligatoria en producción/,
+    )
+    expect(parseEnv({ ...base, ...productionIntegrations, NODE_ENV: 'production' }).NODE_ENV).toBe(
+      'production',
+    )
+  })
+})

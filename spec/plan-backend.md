@@ -1,0 +1,308 @@
+# Plan de trabajo · Backend de Corrientazo (NestJS + PostgreSQL + TypeORM)
+
+> Documento vivo. Se basa en el modelo de datos de [`docs/database`](../docs/database/README.md)
+> y en la ingeniería inversa del frontend. Fecha de la versión inicial: 2026-12-21.
+> Actualizado el 2026-12-21 con el commit `729d4ef` del frontend (QR, Wompi, liquidaciones,
+> promociones de Corrientazo, GPS y alta de proveedores).
+
+## 1. Objetivo y alcance
+
+Construir la API que reemplace el estado simulado en `localStorage` del prototipo
+(`lib/corrientazo.ts`) por un backend real, seguro y transaccional, sin cambiar la experiencia
+de usuario.
+
+**Dentro del alcance:** autenticación (correo y Google), catálogo, carrito, checkout con
+múltiples restaurantes, ciclo de vida del pedido, asignación de domiciliarios, recogida y
+entrega verificadas con QR, seguimiento GPS del domiciliario, novedades, recaudo con Wompi,
+promociones de Corrientazo, comisión por proveedor, liquidación manual por pedido a
+restaurantes y domiciliarios, reseñas con fotos, notificaciones internas y administración
+(incluida el alta de proveedores).
+
+**Fuera del alcance (fases posteriores):** dispersión automática con Pagos a terceros de Wompi,
+push, correo transaccional distinto de la recuperación de contraseña y de la invitación de
+proveedores, WhatsApp, cupones de restaurante y aplicación de la capacidad por franja.
+
+## 2. Stack y convenciones
+
+| Aspecto | Elección |
+|---|---|
+| Runtime | Node.js 24 LTS + TypeScript 6 estricto (ESM: imports relativos con `.js`) |
+| Framework | NestJS 12 (módulos por contexto de dominio) |
+| ORM | TypeORM 1.1 + `SnakeNamingStrategy` propia (`typeorm-naming-strategies` solo soporta 0.x) |
+| BD | PostgreSQL 16 (≥ 15 requerido) |
+| Migraciones | **Fuente de verdad: las entidades TypeORM**, cada una en el módulo de su contexto. Las migraciones se generan con `npm run migration:generate` y se revisan contra `docs/database/schema.sql` (que queda como documento de diseño y referencia exacta; no se lee en tiempo de ejecución). Lo que TypeORM no genera (extensiones, funciones, triggers) va en migraciones TypeScript escritas a mano con `queryRunner.query` y su `down`, solo cuando la fase lo necesita. La deriva entidades ↔ migraciones se verifica con `npm run migration:check` y en la e2e `database.e2e-spec.ts`. Las tablas se crean fase a fase. **`synchronize: false` siempre** |
+| Validación | `class-validator` + `class-transformer` (DTOs), `ValidationPipe` global con `whitelist` y `forbidNonWhitelisted` |
+| Auth | `@nestjs/jwt` + guard propio (`JwtAuthGuard` global con `@Public()`, `@Roles()`, `@CurrentUser()`); access de 15 min + refresh opaco rotativo en `auth_refresh_token`; `google-auth-library` para el ID token; `@nestjs/throttler` en login y forgot |
+| Hash | argon2id |
+| Documentación de la API | `@nestjs/swagger` (OpenAPI en `/docs`) |
+| Configuración | `@nestjs/config` + validación del `.env` con Zod |
+| Logs | `nestjs-pino` (JSON, con id de petición) |
+| Pruebas | Vitest (unitarias) + Supertest (e2e) + Testcontainers (PostgreSQL real) |
+| Archivos | S3 compatible (MinIO en local) para fotos de reseñas, con URLs firmadas |
+| Tareas programadas | `@nestjs/schedule` (expiración de pagos pendientes, limpieza de tokens) |
+| Pagos | Wompi (widget o checkout web para el recaudo; webhook de eventos con verificación de firma) |
+| Mapas y distancias | Servidor: Google Geocoding + Routes API (o OSRM propio) con una clave **de servidor**, distinta de `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY` del frontend (ver D-3) |
+| QR | Tokens con `crypto.randomBytes(20)`; la imagen se genera en el frontend, nunca en un servicio externo |
+| Contenedores | Docker Compose para local (api, postgres, minio) |
+
+**Convenciones de API:** REST con prefijo `/v1`, recursos en inglés y plural, errores en
+formato `{ statusCode, code, message, details }` con mensajes en español (el frontend los muestra
+tal cual), paginación por cursor en los listados grandes, y `Idempotency-Key` obligatorio en
+`POST /checkouts`. **Dinero:** COP en `numeric(12,0)`, que en TypeScript se maneja como `bigint` (transformer `moneyTransformer`) y se serializa como `string` en JSON; nunca `number`.
+
+## 3. Arquitectura de módulos
+
+```
+src/
+├── main.ts
+├── app.module.ts
+├── config/                  # Carga y validación de variables de entorno
+├── database/                # DataSource, migrations/, seeds/, transformers (numeric → bigint)
+├── common/                  # Guards (JwtAuth, Roles, Ownership), decoradores (@CurrentUser),
+│                            # filtros de error, interceptores, utilidades de zona horaria
+└── modules/
+    ├── identity/            # auth, users, google, refresh y reset de contraseña
+    ├── territory/           # cities
+    ├── restaurants/         # restaurant, services, schedules, availability
+    ├── catalog/             # products, allergens, promotions, custom options
+    ├── customer-account/    # addresses, saved payment methods, cart
+    ├── ordering/            # checkout, orders, order state machine, order events
+    ├── logistics/           # couriers, companies, incidents, deliveries, dispatch
+    ├── payments/            # order payments, Wompi adapter, webhooks, collection confirmation
+    ├── finance/             # commission rules, fee tiers, platform promotions, payouts, reports
+    ├── reviews/             # reviews, photos, moderation
+    ├── notifications/       # notification center + listeners de eventos de dominio
+    └── admin/               # endpoints del superadmin que orquestan otros módulos
+```
+
+**Reglas de diseño:**
+- Cada módulo expone **servicios de aplicación**. Los controladores no tienen lógica.
+- La comunicación entre contextos usa servicios exportados o **eventos de dominio**
+  (`@nestjs/event-emitter`): `OrderCreated`, `OrderStatusChanged`, `CourierAssigned`,
+  `DeliveryCompleted`, `DeliveryFailed`, `PaymentApproved`… Las notificaciones y la
+  contabilización escuchan esos eventos.
+- Las operaciones de varios pasos (checkout, transiciones, entrega) se ejecutan en **una
+  transacción** (`DataSource.transaction`) y los eventos se emiten **después del commit**.
+- Las reglas puras (máquina de estados, disponibilidad horaria, tarifa, puntaje de asignación,
+  cálculo de comisiones) se escriben como funciones o clases **sin dependencias de NestJS**, con
+  pruebas unitarias exhaustivas. Son el equivalente servidor de `lib/corrientazo.ts`.
+
+## 4. Matriz de autorización
+
+| Guard | Regla |
+|---|---|
+| `JwtAuthGuard` | Todas las rutas excepto login, registro, Google, refresh, reset, catálogo público y webhooks |
+| `RolesGuard` + `@Roles()` | CUSTOMER, RESTAURANT, COURIER, SUPERADMIN |
+| Ownership (en el servicio) | Cliente → `customer_id = user.id`; restaurante → `restaurant.owner_user_id = user.id`; domiciliario → `delivery.courier_id = courier.id` |
+| Proyecciones (DTO de salida) | `operational_address` no sale en el catálogo público; `pickup_qr_token` sale **solo** al restaurante y `delivery_qr_token` **solo** al cliente; la ubicación del domiciliario sale solo al cliente del pedido EN_CAMINO; `gateway_token` nunca sale |
+| Transiciones por rol | Restaurante: CONFIRMED, REJECTED, PREPARING, READY. Domiciliario: READY → ON_THE_WAY (con QR de recogida), ON_THE_WAY → DELIVERED (con QR del cliente) o NOT_RECEIVED. Cliente: PENDING → CANCELLED |
+
+## 5. Fases de trabajo
+
+Tamaño relativo: **S** (≤ 2 días), **M** (3-5 días), **L** (1-2 semanas) para una persona.
+Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
+
+### Fase 0 · Fundaciones (M) · **terminada**
+- [x] Repositorio `corrientazo-api` (o carpeta `api/` en un monorepo; ver decisión pendiente D-1).
+- [x] NestJS + TypeScript estricto, ESLint y Prettier (alineado con `.prettierrc.json` del frontend).
+- [x] Docker Compose: postgres:16, minio, api.
+- [x] Configuración validada (`DATABASE_URL`, `JWT_*`, `GOOGLE_CLIENT_ID`, `S3_*`, `WOMPI_PUBLIC_KEY`, `WOMPI_PRIVATE_KEY`, `WOMPI_EVENTS_SECRET`, `WOMPI_INTEGRITY_SECRET`, `GOOGLE_MAPS_SERVER_KEY`).
+- [x] DataSource de TypeORM con `SnakeNamingStrategy` y transformer para `numeric`. (La migración
+      inicial que ejecutaba `schema.sql` se reemplazó por migraciones desde código; ver §2.)
+- [x] Seeds de desarrollo equivalentes a `createSeed()`. Se ejecutan por fase: hoy solo los usuarios de
+      demostración; el resto de `demo-data.ts` queda en `pending-phase-seeds.ts` hasta que existan sus tablas.
+- [x] Filtro global de errores, logs, `/health`, Swagger, CORS para el origen del frontend.
+- [x] CI: lint, typecheck, pruebas unitarias y e2e con Testcontainers, build.
+
+**Criterio de aceptación:** `docker compose up` levanta la API con la BD migrada y sembrada, y
+`/health` responde 200.
+
+### Fase 1 · Identidad y acceso (M) · **terminada** (pendiente: proveedor de correo real)
+- [x] `POST /auth/register` (solo CUSTOMER, RN-01), `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`.
+- [x] `POST /auth/google`: verifica el ID token (lógica de `app/api/auth/google/route.ts`), vincula
+      por `provider_subject` o por correo, **rechaza roles distintos de CUSTOMER**.
+- [x] `POST /auth/password/forgot` y `POST /auth/password/reset` (token con hash, de un solo uso y con expiración).
+- [x] `GET/PATCH /me` (nombre y correo con unicidad, como en `customer-profile.tsx`).
+- [x] Bloqueo de cuentas inactivas; `last_login_at`; límite de intentos de login.
+- [x] Invitación de proveedores: el admin crea la cuenta sin contraseña utilizable y se envía un enlace de un solo uso para fijarla (reutiliza `password_reset_token`; reemplaza la clave de demostración del frontend).
+- [x] Tablas `app_user`, `user_identity`, `auth_refresh_token`, `password_reset_token` (migración generada) y trigger `updated_at`.
+- [ ] Proveedor de correo real detrás del puerto `MailService` (hoy un adaptador que solo registra en desarrollo).
+
+**Aceptación:** pruebas e2e de los flujos del `Login` del frontend, incluidos los mensajes de error.
+
+### Fase 2 · Territorio, restaurantes y horarios (M)
+- [ ] `GET /cities`.
+- [ ] `GET /restaurants?cityId=` (público, sin dirección operativa), `GET /restaurants/:slug`.
+- [ ] Restaurante: `GET/PATCH /restaurant/me` (perfil y reglas de programación).
+- [ ] `GET/PUT /restaurant/me/services`: servicios y franjas por día (decisión 7), con
+      validación de inicio < fin y al menos un día si está activo.
+- [ ] `AvailabilityService.check(restaurantId, mealServices[], at)` en `America/Bogota`
+      (equivalente a `serviceAvailability`), con pruebas de bordes (cambio de día, fin de franja inclusivo).
+- [ ] `GET /restaurants/:id/availability` (para "Disponible ahora / Fuera de horario").
+
+### Fase 3 · Catálogo y oferta (L)
+- [ ] Público: `GET /products?cityId=&mealService=&type=&q=` (solo restaurantes y productos
+      activos y no agotados), `GET /products/:id` (con alérgenos, ingredientes, promoción vigente y reseñas).
+- [ ] Restaurante: CRUD de productos (`meal_service` + `product_type`, decisión 2), agotar u ocultar, inventario, ingredientes y alérgenos.
+- [ ] Promociones: ligada a producto (máximo una) e independiente; pausar o activar; vigencia.
+      `GET /promotions/current?cityId=` para "Promociones para hoy".
+- [ ] Menú al gusto: `GET /menu-option-groups`, CRUD de `custom_menu_option`, activar o desactivar.
+- [ ] `PricingService.currentUnitPrice(product)` (promoción vigente ligada o precio base).
+
+### Fase 4 · Cuenta del cliente y carrito (M)
+- [ ] Direcciones: CRUD con ciudad del catálogo, una principal, **geocodificación** (ver D-3).
+- [ ] Billetera: listar, agregar (solo enmascarada o tokenizada por la pasarela), borrado lógico.
+- [ ] Carrito: `GET /cart`, `POST /cart/items` (PRODUCT, PROMOTION o CUSTOM_MEAL con `optionIds`),
+      `PATCH /cart/items/:id` (cantidad y nota), `DELETE`. El precio se calcula en el servidor.
+- [ ] `GET /cart/quote?addressId=&mode=&requestedFor=`: vista previa por restaurante (subtotal,
+      tarifa, disponibilidad, domiciliario disponible, motivos de bloqueo). Equivale a
+      `groups` y `explainWhyCheckoutIsBlocked` del checkout.
+
+### Fase 5 · Checkout y pedidos (L) · núcleo
+- [ ] `POST /checkouts` con `Idempotency-Key`, en **una transacción**:
+  1. Revalidar todo lo de RN-06, RN-07 y RN-08 (restaurante activo, misma ciudad, cobertura,
+     horario, anticipación y máximo de días, precios, inventario).
+  2. Crear `checkout`, un `customer_order` por restaurante con los snapshots, la comisión del
+     restaurante y la del domiciliario asignado, y la promoción de Corrientazo de cada tipo
+     (`PricingService.platformDiscount`, equivalente a `platformDiscountFor`); `order_item` y
+     `order_item_option`.
+  3. Descontar stock con `UPDATE … WHERE stock >= q`.
+  4. Crear `delivery` (destino copiado, distancia y tarifa) y asignar automáticamente (fase 6).
+  5. Crear `order_payment` FOOD y DELIVERY en PENDING e iniciar el cobro de la compra en Wompi (fase 7).
+  6. Insertar `order_event` (CREATED y asignación automática) y vaciar el carrito.
+  7. Después del commit: emitir `OrderCreated` (notificaciones al restaurante y al domiciliario).
+- [ ] `OrderStateMachine` (tabla de transiciones de `allowedTransition`) con bloqueo optimista
+      (`version`) y eventos `STATUS_CHANGED`.
+- [ ] Cliente: `GET /orders`, `GET /orders/:id` (con QR de entrega si está EN_CAMINO, e historia), `POST /orders/:id/cancel` (solo PENDING, libera stock una vez).
+- [ ] Restaurante: `GET /restaurant/me/orders?filter=` (cola FIFO y filtros del panel),
+      `POST /restaurant/me/orders/:id/transitions` (`CONFIRMED`, `REJECTED`, `PREPARING`, `READY`).
+      Al pasar a READY se genera `pickup_qr_token`; `GET /restaurant/me/orders/:id` lo devuelve mientras no se haya recogido.
+- [ ] Al RECHAZAR o CANCELAR: devolver el stock, liberar la entrega y notificar (corrige las inconsistencias 6 y 8).
+
+**Aceptación:** prueba de concurrencia en la que dos checkouts compran la última unidad y uno
+falla; pruebas de todas las transiciones permitidas y prohibidas por rol.
+
+### Fase 6 · Logística (L)
+- [ ] `DispatchService.candidates(restaurantId)`: misma ciudad, disponible, sin novedad,
+      puntaje `distancia + 1,5 × carga activa`, con `FOR UPDATE SKIP LOCKED`.
+- [ ] Domiciliario: `GET /courier/me`, `PATCH /courier/me/availability` (el trigger impide
+      conectarse con una novedad abierta).
+- [ ] Seguimiento: `PUT /courier/me/location` (`{ lat, lng, accuracy, at }`, solo con un pedido EN_CAMINO
+      recogido), `DELETE /courier/me/location` (dejar de compartir) y `GET /orders/:id/courier-location`
+      (solo el cliente del pedido; 404 si la posición tiene más de 15 min). Se borra al entregar.
+- [ ] `GET /courier/me/deliveries?scope=active|history` (FIFO; **sin** tokens QR).
+- [ ] `POST /courier/me/deliveries/:orderId/accept`, `/navigation` (evento NAVIGATION_STARTED),
+      `/pickup` (`{ qr }` → valida el token de recogida, READY → ON_THE_WAY, genera `delivery_qr_token`, evento PICKUP_VERIFIED),
+      `/complete` (`{ qr }` → DELIVERED + `finances_posted_at`, evento DELIVERY_VERIFIED), `/fail` (`{ reason }` → NOT_RECEIVED + notificar a cliente, restaurante y superadmins).
+      El QR tiene el formato `corrientazo:v1:<etapa>:<orderId>:<token>` y se compara en tiempo constante; el `UPDATE` exige `picked_up_at IS NULL` (o `delivered_at IS NULL`) para que un doble escaneo no haga nada.
+- [ ] Novedades: `POST /courier/me/incidents`, `POST /courier/me/incidents/:id/resolve`, historial.
+- [ ] Admin: `PUT /admin/orders/:id/courier` (asignar, retirar o reasignar si no está EN_CAMINO ni terminal; recalcula `delivery_commission_pct` con la del nuevo domiciliario), CRUD de empresas y domiciliarios.
+
+### Fase 7 · Pagos (L)
+- [ ] Puerto `PaymentGateway` (interfaz) + adaptador **Wompi** + adaptador **fake** para desarrollo y pruebas.
+- [ ] Cobro único por compra (`payment_transaction` CHARGE, `gateway = 'WOMPI'`) con firma de integridad → al aprobarse, `order_payment` = APPROVED en todos los pedidos de la compra.
+- [ ] `POST /webhooks/wompi` con verificación de la firma del evento e idempotencia por `gateway_reference`.
+- [ ] Corroboración manual mientras no haya webhook: `POST /admin/checkouts/:id/collection` (`{ reference }`, única) → registra `confirmed_by_user_id` y aprueba los pagos. **Por compra, no por pedido** (inconsistencia 46).
+- [ ] Reembolso por pedido rechazado o cancelado ya pagado (REFUND con `order_id`).
+- [ ] Tokenización de tarjetas de Wompi para la billetera (o eliminar la billetera; inconsistencia 53).
+- [ ] Tarea programada: expirar transacciones PENDING antiguas.
+
+### Fase 8 · Finanzas, reseñas, notificaciones y administración (L)
+- [ ] Finanzas: `GET /restaurant/me/finance` y `GET /courier/me/finance` (bruto, comisión y neto de los pedidos con `finances_posted_at`); `GET /admin/metrics`.
+- [ ] Configuración del admin: nueva `commission_rule` por defecto (global o por ciudad), CRUD de `delivery_fee_tier` (límites positivos y únicos, tarifas enteras ≥ 0).
+- [ ] Proveedores: `POST /admin/restaurants` y `POST /admin/couriers` (crean el usuario, el perfil con la comisión por defecto vigente y, para el restaurante, sus tres servicios inactivos; geocodifican la dirección), `PATCH` de comisión, `PUT …/payout-account` (beneficiario Wompi + cuenta enmascarada; desactiva la anterior), activar o suspender.
+- [ ] Promociones de Corrientazo: CRUD de `platform_promotion`, pausar o activar.
+- [ ] Liquidaciones (`PayoutService`, equivalente a `payoutReadiness`): `GET /admin/payouts?status=` (pedidos entregados con su estado de liquidación y desglose), `POST /admin/orders/:id/delivery-review` (corroborar entrega, evento DELIVERY_REVIEWED), `POST /admin/orders/:id/payouts/:beneficiary/authorize` (copia cuenta, monto y comisión) y `POST …/paid` (`{ wompiReference }`). Eventos PAYOUT_AUTHORIZED y PAYOUT_PAID.
+- [ ] Finanzas del proveedor: neto pendiente y pagado según `provider_payout`.
+- [ ] Admin: listado de pedidos con filtros (restaurante y estado), activar o suspender usuarios, alta de superadministradores.
+- [ ] Reseñas: `POST /orders/:id/review` (solo DELIVERED del propio cliente; subida firmada de hasta 3 fotos), `GET /restaurants/:id/reviews`, `GET /products/:id/reviews`, respuesta y reporte del restaurante, cola de moderación del admin.
+- [ ] Casos NO_RECIBIDO: `GET /admin/delivery-failures`, `POST …/resolve`.
+- [ ] Notificaciones: listeners de eventos de dominio, `GET /notifications`, `POST /notifications/:id/read`, `POST /notifications/read-all`, contador de no leídas.
+- [ ] Endurecimiento opcional: RLS en PostgreSQL, `pg_trgm` + `unaccent` para la búsqueda, rate limiting por IP y usuario.
+
+### Fase 9 · Integración con el frontend (M)
+- [ ] Cliente HTTP tipado (generado desde OpenAPI) en el frontend.
+- [ ] Reemplazar `loadState`, `saveState` y `commit(...)` por llamadas a la API, módulo por módulo
+      (primero auth, luego el catálogo, el carrito, el checkout y los paneles).
+- [ ] Ajustar el frontend a los cambios del modelo: servicio + tipo de producto, opciones del
+      menú al gusto, ciudades desde la API, `Idempotency-Key` en el checkout, nota visible para el restaurante,
+      corroboración del recaudo por compra, teléfono y empresa en el alta de domiciliarios.
+- [ ] Generar la imagen QR en el navegador (quitar `api.qrserver.com`, inconsistencia 45).
+- [ ] Reemplazar `lib/tracking.ts` (`localStorage`) por los endpoints de ubicación.
+- [ ] Eliminar los datos de demostración del bundle y la opción "Restablecer demostración".
+
+### Fase 10 · Salida a producción (M)
+- [ ] Infraestructura: PostgreSQL gestionado con backups y PITR, almacenamiento de objetos, gestor de secretos.
+- [ ] Roles de BD separados (`corrientazo_migrator` y `corrientazo_app` sin DDL).
+- [ ] Observabilidad: métricas (latencia, errores, checkouts fallidos), alertas, trazas.
+- [ ] Pruebas de carga del checkout y de la cola del restaurante.
+- [ ] Revisión de seguridad (OWASP ASVS nivel 2) y de privacidad (Ley 1581 de 2012, Habeas Data, Colombia).
+
+## 6. Dependencias entre fases
+
+```mermaid
+flowchart LR
+    F0[0 Fundaciones] --> F1[1 Identidad]
+    F1 --> F2[2 Restaurantes y horarios]
+    F2 --> F3[3 Catálogo]
+    F3 --> F4[4 Cuenta y carrito]
+    F4 --> F5[5 Checkout y pedidos]
+    F2 --> F6[6 Logística]
+    F6 --> F5
+    F5 --> F7[7 Pagos]
+    F5 --> F8[8 Finanzas, reseñas, notificaciones, admin]
+    F7 --> F8
+    F8 --> F9[9 Integración frontend]
+    F9 --> F10[10 Producción]
+```
+
+La logística (fase 6) se puede desarrollar en paralelo con el catálogo (fases 3 y 4), porque el
+checkout necesita `DispatchService` listo.
+
+## 7. Estrategia de pruebas
+
+| Nivel | Qué cubre | Herramienta |
+|---|---|---|
+| Unitarias | Máquina de estados, disponibilidad horaria (zona horaria y bordes), tarifa por tramos con sustitución por ciudad, puntaje de asignación, cálculo de comisiones y descuentos de plataforma (igual a `settlementFor` y `platformDiscountFor`), validación de QR, requisitos de liquidación | Vitest |
+| Integración | Repositorios contra PostgreSQL real: restricciones, triggers, columnas generadas, índices únicos parciales | Vitest + Testcontainers |
+| E2E | Flujos completos por rol: registro → carrito → checkout → aceptar → preparar → QR de recogida → QR de entrega → reseñar → corroborar → autorizar → pagar; cancelación; NO_RECIBIDO; novedad; QR de otro pedido o de otra etapa rechazado | Supertest |
+| Concurrencia | Última unidad de stock; doble checkout con la misma clave; transiciones simultáneas; doble escaneo de QR; doble autorización o registro de pago | Vitest + `Promise.all` |
+| Contrato | OpenAPI ↔ cliente del frontend | Generador + typecheck del frontend |
+
+Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `payments`) y 70 % global.
+
+## 8. Riesgos
+
+| Riesgo | Impacto | Mitigación |
+|---|---|---|
+| Distancias y geocodificación reales (hoy son ficticias) | Sin tarifa ni asignación correctas | D-3; haversine como respaldo; validar las direcciones al guardarlas |
+| Integración con Wompi (sandbox, firmas, webhook) | Retrasa la fase 7 | Puerto `PaymentGateway` + adaptador fake desde la fase 5; corroboración manual como respaldo |
+| Frecuencia de actualizaciones GPS | Carga de escritura en `courier` | Limitar a una actualización cada 10-15 s por domiciliario; mover a Redis si crece |
+| Reglas de negocio no definidas (NO_RECIBIDO, descuentos, rechazo de asignación) | Retrabajo | Lista de decisiones pendientes (sección 9) antes de la fase 5 |
+| Zona horaria en horarios y programación | Pedidos aceptados fuera de franja | Toda la lógica horaria en `America/Bogota` con pruebas de bordes |
+| Migración del frontend muy acoplada al estado global | Integración larga | Integrar módulo a módulo detrás de una capa de servicios |
+
+## 9. Decisiones pendientes antes de implementar
+
+| Id | Pregunta | Fase |
+|---|---|---|
+| D-1 | ¿Repositorio separado `corrientazo-api` o monorepo (pnpm workspaces) con el frontend? | 0 |
+| ~~D-2~~ | **Resuelta: Wompi** (el frontend ya lo usa). Queda por confirmar si se usa el widget o el checkout web, y si se tokenizan tarjetas | 7 |
+| D-3 | El frontend usa Google Maps **Embed** solo para mostrar mapas; no sirve para geocodificar ni calcular distancias. ¿Se usa Google Geocoding + Routes API (con costo por uso y clave de servidor) u OSRM propio para las distancias? | 4 |
+| D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? | 6 |
+| D-5 | ¿El domiciliario puede rechazar una asignación? | 6 |
+| D-6 | ¿Se notifica al domiciliario y se libera la entrega al cancelar o rechazar? (recomendado: sí) | 5 |
+| ~~D-7~~ | **Resuelta por el frontend:** la comisión se calcula antes del descuento y el descuento de plataforma sale de ella | 5 |
+| D-10 | Las promociones de Corrientazo, ¿aplican también a pedidos programados para un día fuera de la vigencia? (hoy se evalúa con la fecha de la compra) | 5 |
+| D-11 | ¿Se conserva la billetera de tarjetas si el checkout ya no la usa? | 7 |
+| D-8 | ¿El admin puede asignar un domiciliario no disponible o con novedad? | 6 |
+| D-9 | ¿Se cobra el domicilio en el mismo cobro que la comida (`deliveryPaidWithFood`)? | 7 |
+
+## 10. Definición de terminado (por historia)
+
+- Endpoint documentado en Swagger, con DTOs validados y errores con `code` estable.
+- Autorización por rol y por propiedad probada (casos positivos y negativos).
+- Pruebas unitarias y e2e en verde en CI.
+- Migración incluida si cambia el esquema (generada desde las entidades y revisada contra `schema.sql`; nunca `synchronize`), `npm run migration:check` sin cambios y `docs/database` actualizado.
+- Eventos de dominio y notificaciones emitidos después del commit.
+- Sin datos sensibles en los logs (contraseñas, tokens de sesión, tokens QR, ubicaciones, referencias de cuentas).

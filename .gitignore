@@ -1,0 +1,26 @@
+# Dependencias y compilación
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# Pruebas
+coverage/
+
+# Variables de entorno (solo se versiona .env.example)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

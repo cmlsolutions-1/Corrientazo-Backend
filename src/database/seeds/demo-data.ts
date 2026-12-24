@@ -1,0 +1,285 @@
+/**
+ * Datos de demostración transcritos de `createSeed()` en `corrientazo/lib/corrientazo.ts`
+ * (frontend). Las claves (`r1`, `p1`, `u-client`…) son las del frontend y se convierten en UUID
+ * deterministas con `demoId()`.
+ *
+ * Adaptaciones al modelo de `docs/database` (no están en el frontend tal cual):
+ * - Roles en inglés (CLIENTE → CUSTOMER, RESTAURANTE → RESTAURANT, DOMICILIARIO → COURIER).
+ * - Categoría → `meal_service` + `product_type` (ADR-11). "Combos" y "Promociones" pasan a
+ *   COMBO; su servicio es LUNCH (el horario con el que hoy los valida el frontend), salvo
+ *   "Desayuno para dos" (p24), que es BREAKFAST (inconsistencia 2).
+ * - Los restaurantes r3 a r6 no tienen usuario en el frontend, pero `restaurant.owner_user_id`
+ *   es obligatorio: se crean usuarios `restaurante3…6@corrientazo.demo`.
+ * - `courier.phone` es obligatorio y el frontend no lo tiene (inconsistencia 47): se usan
+ *   teléfonos ficticios.
+ * - La empresa "Independiente" del frontend es `company_id = NULL`.
+ */
+
+export type MealService = 'BREAKFAST' | 'LUNCH' | 'DINNER'
+export type ProductType = 'DISH' | 'COMBO'
+export type UserRole = 'CUSTOMER' | 'RESTAURANT' | 'COURIER' | 'SUPERADMIN'
+
+/** Contraseña de todas las cuentas de demostración (`demoPassword` del frontend). */
+export const DEMO_PASSWORD = 'Demo123!'
+
+export const DEFAULT_RESTAURANT_COMMISSION_PCT = '15.00'
+export const DEFAULT_COURIER_COMMISSION_PCT = '10.00'
+
+const photo = (id: string) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=900&q=82`
+
+export interface DemoUser {
+  key: string
+  email: string
+  fullName: string
+  role: UserRole
+}
+
+// prettier-ignore
+export const demoUsers: DemoUser[] = [
+  { key: 'u-client', email: 'cliente@corrientazo.demo', fullName: 'Camila Ramírez', role: 'CUSTOMER' },
+  { key: 'u-client2', email: 'laura@corrientazo.demo', fullName: 'Laura Gómez', role: 'CUSTOMER' },
+  { key: 'u-client3', email: 'mariana@corrientazo.demo', fullName: 'Mariana Torres', role: 'CUSTOMER' },
+  { key: 'u-client4', email: 'juan.c@corrientazo.demo', fullName: 'Juan Camilo', role: 'CUSTOMER' },
+  { key: 'u-rest1', email: 'restaurante@corrientazo.demo', fullName: 'María Quintero', role: 'RESTAURANT' },
+  { key: 'u-rest2', email: 'restaurante2@corrientazo.demo', fullName: 'Luz Marina', role: 'RESTAURANT' },
+  // Sin equivalente en el frontend: dueños de r3 a r6 (ver la nota del encabezado).
+  { key: 'u-rest3', email: 'restaurante3@corrientazo.demo', fullName: 'Sazón del Barrio', role: 'RESTAURANT' },
+  { key: 'u-rest4', email: 'restaurante4@corrientazo.demo', fullName: 'La Olla de Doña Luz', role: 'RESTAURANT' },
+  { key: 'u-rest5', email: 'restaurante5@corrientazo.demo', fullName: 'El Buen Almuerzo', role: 'RESTAURANT' },
+  { key: 'u-rest6', email: 'restaurante6@corrientazo.demo', fullName: 'Desayunos de Casa', role: 'RESTAURANT' },
+  { key: 'u-courier1', email: 'domiciliario@corrientazo.demo', fullName: 'Juan David', role: 'COURIER' },
+  { key: 'u-courier2', email: 'domiciliario2@corrientazo.demo', fullName: 'Andrea López', role: 'COURIER' },
+  { key: 'u-courier3', email: 'moto3@corrientazo.demo', fullName: 'Carlos Ruiz', role: 'COURIER' },
+  { key: 'u-courier4', email: 'moto4@corrientazo.demo', fullName: 'Diana Torres', role: 'COURIER' },
+  { key: 'u-admin', email: 'admin@corrientazo.demo', fullName: 'Santiago Admin', role: 'SUPERADMIN' },
+]
+
+export interface DemoRestaurant {
+  key: string
+  ownerKey: string
+  name: string
+  slug: string
+  city: string
+  sector: string
+  operationalAddress: string
+  description: string
+  imageUrl: string
+  minNoticeMinutes: number
+  maxScheduleDays: number
+  capacityPerSlot: number
+  latitude: string
+  longitude: string
+}
+
+export const demoRestaurants: DemoRestaurant[] = [
+  {
+    key: 'r1',
+    ownerKey: 'u-rest1',
+    name: 'Cocina de Doña María',
+    slug: 'cocina-dona-maria',
+    city: 'Armenia',
+    sector: 'La Castellana',
+    operationalAddress: 'Cra. 14 #12-31, Armenia',
+    description: 'Recetas de casa, hechas con paciencia y sazón quindiana.',
+    imageUrl: photo('photo-1547592180-85f173990554'),
+    minNoticeMinutes: 35,
+    maxScheduleDays: 7,
+    capacityPerSlot: 18,
+    latitude: '4.5339',
+    longitude: '-75.6811',
+  },
+  {
+    key: 'r2',
+    ownerKey: 'u-rest2',
+    name: 'El Fogón de la Abuela',
+    slug: 'fogon-abuela',
+    city: 'Armenia',
+    sector: 'Granada',
+    operationalAddress: 'Calle 10 #22-08, Armenia',
+    description: 'El sabor de los domingos en cada plato.',
+    imageUrl: photo('photo-1601050690597-df0568f70950'),
+    minNoticeMinutes: 40,
+    maxScheduleDays: 5,
+    capacityPerSlot: 14,
+    latitude: '4.5462',
+    longitude: '-75.6725',
+  },
+  {
+    key: 'r3',
+    ownerKey: 'u-rest3',
+    name: 'Sazón del Barrio',
+    slug: 'sazon-del-barrio',
+    city: 'Pereira',
+    sector: 'Cuba',
+    operationalAddress: 'Mz. 8 Casa 12, Pereira',
+    description: 'Almuerzos abundantes para seguir el día.',
+    imageUrl: photo('photo-1515003197210-e0cd71810b5f'),
+    minNoticeMinutes: 30,
+    maxScheduleDays: 6,
+    capacityPerSlot: 20,
+    latitude: '4.7873',
+    longitude: '-75.7388',
+  },
+  {
+    key: 'r4',
+    ownerKey: 'u-rest4',
+    name: 'La Olla de Doña Luz',
+    slug: 'olla-dona-luz',
+    city: 'Pereira',
+    sector: 'Álamos',
+    operationalAddress: 'Av. 30 de Agosto #42-18, Pereira',
+    description: 'Sopas y guisos con ingredientes de la plaza.',
+    imageUrl: photo('photo-1547592166-23ac45744acd'),
+    minNoticeMinutes: 45,
+    maxScheduleDays: 7,
+    capacityPerSlot: 12,
+    latitude: '4.8087',
+    longitude: '-75.6905',
+  },
+  {
+    key: 'r5',
+    ownerKey: 'u-rest5',
+    name: 'El Buen Almuerzo',
+    slug: 'buen-almuerzo',
+    city: 'Manizales',
+    sector: 'Chipre',
+    operationalAddress: 'Calle 12 #8-14, Manizales',
+    description: 'Comida calientica para días fríos.',
+    imageUrl: photo('photo-1473093295043-cdd812d0e601'),
+    minNoticeMinutes: 35,
+    maxScheduleDays: 7,
+    capacityPerSlot: 16,
+    latitude: '5.0678',
+    longitude: '-75.5174',
+  },
+  {
+    key: 'r6',
+    ownerKey: 'u-rest6',
+    name: 'Desayunos de Casa',
+    slug: 'desayunos-de-casa',
+    city: 'Manizales',
+    sector: 'Palermo',
+    operationalAddress: 'Cra. 24 #67-19, Manizales',
+    description: 'Empieza el día con un desayuno completo.',
+    imageUrl: photo('photo-1533089860892-a7c6f0a88666'),
+    minNoticeMinutes: 25,
+    maxScheduleDays: 4,
+    capacityPerSlot: 15,
+    latitude: '5.0537',
+    longitude: '-75.4875',
+  },
+]
+
+/** Franjas de `serviceSchedules` del frontend; iguales para todos los restaurantes. */
+export const demoServiceSchedules: Array<{
+  mealService: MealService
+  weekdays: number[]
+  opensAt: string
+  closesAt: string
+}> = [
+  { mealService: 'BREAKFAST', weekdays: [1, 2, 3, 4, 5, 6], opensAt: '06:00', closesAt: '11:00' },
+  { mealService: 'LUNCH', weekdays: [0, 1, 2, 3, 4, 5, 6], opensAt: '11:00', closesAt: '16:30' },
+  { mealService: 'DINNER', weekdays: [1, 2, 3, 4, 5, 6], opensAt: '17:30', closesAt: '22:00' },
+]
+
+type ProductRow = [
+  key: string,
+  restaurantKey: string,
+  name: string,
+  mealService: MealService,
+  productType: ProductType,
+  price: number,
+  includes: string,
+  soldOut: boolean,
+]
+
+// [id, restaurante, nombre, servicio, tipo, precio, qué incluye, agotado] (productRows del frontend)
+// prettier-ignore
+const productRows: ProductRow[] = [
+  ['p1', 'r1', 'Frijoles con todo', 'LUNCH', 'DISH', 12000, 'Frijoles, arroz, carne, ensalada, maduro y bebida', false],
+  ['p2', 'r1', 'Bandeja casera', 'LUNCH', 'DISH', 18000, 'Arroz, frijol, chicharrón, huevo y aguacate', false],
+  ['p3', 'r1', 'Huevos con arepa y queso', 'BREAKFAST', 'DISH', 8500, 'Huevos, arepa, queso y chocolate', false],
+  ['p4', 'r1', 'Combo pareja criollo', 'LUNCH', 'COMBO', 31000, 'Dos almuerzos y dos limonadas', false],
+  ['p5', 'r2', 'Sancocho de gallina', 'LUNCH', 'DISH', 16000, 'Sancocho, arroz, ensalada y aguacate', false],
+  ['p6', 'r2', 'Combo familiar', 'LUNCH', 'COMBO', 48000, 'Pollo, arroz, ensalada, papas y 4 jugos', false],
+  ['p7', 'r2', 'Calentado con huevo', 'BREAKFAST', 'DISH', 9500, 'Calentado, huevo, arepa y café', true],
+  ['p8', 'r2', 'Pollo guisado', 'DINNER', 'DISH', 14500, 'Pollo, papa, arroz y ensalada', false],
+  ['p9', 'r3', 'Lentejas con pollo', 'LUNCH', 'DISH', 13000, 'Lentejas, pollo, arroz y ensalada', false],
+  ['p10', 'r3', 'Chuleta valluna', 'LUNCH', 'DISH', 17500, 'Chuleta, arroz, papa y ensalada', false],
+  ['p11', 'r3', 'Arroz mixto', 'DINNER', 'DISH', 15500, 'Arroz, pollo, cerdo y verduras', false],
+  ['p12', 'r3', 'Promo dos corrientazos', 'LUNCH', 'COMBO', 23000, 'Dos menús del día y dos bebidas', false],
+  ['p13', 'r4', 'Mondongo casero', 'LUNCH', 'DISH', 16500, 'Mondongo, arroz, banano y aguacate', false],
+  ['p14', 'r4', 'Sudado de albóndigas', 'LUNCH', 'DISH', 14000, 'Albóndigas, papa, arroz y ensalada', false],
+  ['p15', 'r4', 'Crema de ahuyama', 'DINNER', 'DISH', 11000, 'Crema, pan de ajo y jugo', false],
+  ['p16', 'r4', 'Combo sopero', 'LUNCH', 'COMBO', 26000, 'Dos sopas completas y bebida', true],
+  ['p17', 'r5', 'Sudado de pollo', 'LUNCH', 'DISH', 14500, 'Pollo, papa, arroz y ensalada', false],
+  ['p18', 'r5', 'Sobrebarriga en salsa', 'LUNCH', 'DISH', 19000, 'Sobrebarriga, arroz y yuca', false],
+  ['p19', 'r5', 'Ajiaco de la casa', 'DINNER', 'DISH', 17000, 'Ajiaco, arroz, aguacate y crema', false],
+  ['p20', 'r5', 'Promo fría', 'LUNCH', 'COMBO', 12500, 'Menú del día y aguapanela', false],
+  ['p21', 'r6', 'Calentado paisa', 'BREAKFAST', 'DISH', 10500, 'Frijol, arroz, huevo, arepa y café', false],
+  ['p22', 'r6', 'Tamal con chocolate', 'BREAKFAST', 'DISH', 12000, 'Tamal tolimense y chocolate', false],
+  ['p23', 'r6', 'Huevos pericos completos', 'BREAKFAST', 'DISH', 9000, 'Huevos, arepa, queso y café', false],
+  ['p24', 'r6', 'Desayuno para dos', 'BREAKFAST', 'COMBO', 21000, 'Dos desayunos completos y jugo', false],
+]
+
+const productPhotos = [
+  'photo-1547592180-85f173990554',
+  'photo-1515003197210-e0cd71810b5f',
+  'photo-1533089860892-a7c6f0a88666',
+  'photo-1601050690597-df0568f70950',
+]
+
+export interface DemoProduct {
+  key: string
+  restaurantKey: string
+  name: string
+  description: string
+  imageUrl: string
+  mealService: MealService
+  productType: ProductType
+  price: bigint
+  stock: number
+  prepMinutes: number
+  soldOut: boolean
+  ingredients: string[]
+  allergens: string[]
+}
+
+/** Misma derivación que `products` en el frontend (descripción, foto, alérgenos, stock…). */
+export const demoProducts: DemoProduct[] = productRows.map(
+  ([key, restaurantKey, name, mealService, productType, price, includes, soldOut], i) => ({
+    key,
+    restaurantKey,
+    name,
+    description: `Preparación casera con ingredientes frescos. Incluye ${includes.toLowerCase()}.`,
+    imageUrl: photo(productPhotos[i % 4]),
+    mealService,
+    productType,
+    price: BigInt(price),
+    stock: soldOut ? 0 : 12 + (i % 8),
+    prepMinutes: 25 + (i % 3) * 10,
+    soldOut,
+    // El frontend separa "qué incluye" solo por ", "; se conserva igual.
+    ingredients: includes.split(', '),
+    allergens: i % 3 === 0 ? ['Huevo'] : [],
+  }),
+)
+
+export const demoCourierCompanies = [{ key: 'company-rapidos-del-eje', name: 'Rápidos del Eje' }]
+
+export interface DemoCourier {
+  key: string
+  userKey: string
+  companyKey: string | null
+  city: string
+  phone: string
+  available: boolean
+}
+
+// prettier-ignore
+export const demoCouriers: DemoCourier[] = [
+  { key: 'd1', userKey: 'u-courier1', companyKey: 'company-rapidos-del-eje', city: 'Armenia', phone: '3000000001', available: true },
+  { key: 'd2', userKey: 'u-courier2', companyKey: 'company-rapidos-del-eje', city: 'Armenia', phone: '3000000002', available: true },
+  { key: 'd3', userKey: 'u-courier3', companyKey: null, city: 'Pereira', phone: '3000000003', available: true },
+  { key: 'd4', userKey: 'u-courier4', companyKey: null, city: 'Manizales', phone: '3000000004', available: false },
+]

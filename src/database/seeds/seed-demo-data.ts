@@ -1,0 +1,59 @@
+import { argon2id, hash } from 'argon2'
+import type { DataSource, EntityManager } from 'typeorm'
+import { DEMO_PASSWORD, demoUsers } from './demo-data.js'
+import { demoId } from './demo-id.js'
+
+export type PasswordHasher = (plain: string) => Promise<string>
+
+/** argon2id con los parámetros por defecto de `argon2` (m = 64 MiB, t = 3, p = 4). */
+export const argon2Hasher: PasswordHasher = (plain) => hash(plain, { type: argon2id })
+
+/** Filas nuevas por tabla. Crece fase a fase, a medida que existen las tablas. */
+export interface SeedSummary {
+  users: number
+}
+
+/**
+ * Siembra los datos de demostración. Es idempotente: cada fila tiene un id determinista y se
+ * inserta con `ON CONFLICT DO NOTHING`, así que repetirlo no duplica ni sobrescribe datos que se
+ * hayan cambiado a mano. Todo ocurre en una transacción. Devuelve cuántas filas nuevas insertó.
+ */
+export async function seedDemoData(
+  dataSource: DataSource,
+  hashPassword: PasswordHasher = argon2Hasher,
+): Promise<SeedSummary> {
+  return dataSource.transaction(async (manager) => ({
+    // Fase 1 (identidad). Las fases siguientes agregan aquí sus seeds (pending-phase-seeds.ts).
+    users: await seedUsers(manager, hashPassword),
+  }))
+}
+
+/** Ejecuta un INSERT … RETURNING y devuelve cuántas filas insertó (0 si ya existían). */
+export async function insertReturningCount(
+  manager: EntityManager,
+  sql: string,
+  params: unknown[],
+): Promise<number> {
+  const rows: unknown[] = await manager.query(sql, params)
+  return rows.length
+}
+
+async function seedUsers(manager: EntityManager, hashPassword: PasswordHasher): Promise<number> {
+  const existing: Array<{ email: string }> = await manager.query(
+    'SELECT email::text AS email FROM app_user WHERE email = ANY($1::citext[])',
+    [demoUsers.map((user) => user.email)],
+  )
+  const existingEmails = new Set(existing.map((row) => row.email.toLowerCase()))
+  let inserted = 0
+  for (const user of demoUsers) {
+    if (existingEmails.has(user.email.toLowerCase())) continue
+    inserted += await insertReturningCount(
+      manager,
+      `INSERT INTO app_user (id, email, password_hash, full_name, role)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT DO NOTHING RETURNING id`,
+      [demoId(user.key), user.email, await hashPassword(DEMO_PASSWORD), user.fullName, user.role],
+    )
+  }
+  return inserted
+}

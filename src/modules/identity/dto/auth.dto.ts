@@ -1,0 +1,117 @@
+import { ApiProperty } from '@nestjs/swagger'
+import { Transform } from 'class-transformer'
+import {
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator'
+import type { UserRole } from '../entities/app-user.entity.js'
+
+const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
+const normalizeEmail = ({ value }: { value: unknown }) =>
+  typeof value === 'string' ? value.trim().toLowerCase() : value
+
+/** Reglas del Login y del perfil del frontend: nombre ≥ 3, correo válido, clave ≥ 8. */
+export const EMAIL_MESSAGE = 'Ingresa un correo válido.'
+export const FULL_NAME_MESSAGE = 'Ingresa un nombre completo de al menos 3 caracteres.'
+export const PASSWORD_MESSAGE = 'La contraseña debe tener al menos 8 caracteres.'
+
+export class EmailField {
+  @ApiProperty({ example: 'cliente@corrientazo.demo', maxLength: 254 })
+  @Transform(normalizeEmail)
+  @IsEmail({}, { message: EMAIL_MESSAGE })
+  @MaxLength(254, { message: EMAIL_MESSAGE })
+  email: string
+}
+
+export class RegisterDto extends EmailField {
+  @ApiProperty({ example: 'Camila Ramírez', minLength: 3, maxLength: 120 })
+  @Transform(trim)
+  @IsString({ message: FULL_NAME_MESSAGE })
+  @MinLength(3, { message: FULL_NAME_MESSAGE })
+  @MaxLength(120, { message: 'El nombre no puede superar 120 caracteres.' })
+  fullName: string
+
+  @ApiProperty({ example: 'Demo123!', minLength: 8, maxLength: 128 })
+  @IsString({ message: PASSWORD_MESSAGE })
+  @MinLength(8, { message: PASSWORD_MESSAGE })
+  @MaxLength(128, { message: 'La contraseña no puede superar 128 caracteres.' })
+  password: string
+}
+
+export class LoginDto extends EmailField {
+  @ApiProperty({ example: 'Demo123!' })
+  @IsString({ message: 'Ingresa tu contraseña.' })
+  @IsNotEmpty({ message: 'Ingresa tu contraseña.' })
+  @MaxLength(128, { message: 'Correo o contraseña incorrectos.' })
+  password: string
+}
+
+export class GoogleLoginDto {
+  @ApiProperty({ description: 'ID token (credential) de Google Identity Services' })
+  @IsString({ message: 'Google no entregó una credencial válida.' })
+  @IsNotEmpty({ message: 'Google no entregó una credencial válida.' })
+  @MaxLength(4096, { message: 'Google no entregó una credencial válida.' })
+  credential: string
+}
+
+export class RefreshTokenDto {
+  @ApiProperty({ description: 'Refresh token entregado en el último inicio o renovación' })
+  @IsString({ message: 'Envía el refresh token.' })
+  @IsNotEmpty({ message: 'Envía el refresh token.' })
+  @MaxLength(200, { message: 'El refresh token no es válido.' })
+  refreshToken: string
+}
+
+export class ForgotPasswordDto extends EmailField {}
+
+export class ResetPasswordDto {
+  @ApiProperty({ description: 'Token del enlace de recuperación o de invitación' })
+  @IsString({ message: 'El enlace no es válido o ya expiró.' })
+  @IsNotEmpty({ message: 'El enlace no es válido o ya expiró.' })
+  @MaxLength(200, { message: 'El enlace no es válido o ya expiró.' })
+  token: string
+
+  @ApiProperty({ example: 'NuevaClave123', minLength: 8, maxLength: 128 })
+  @IsString({ message: PASSWORD_MESSAGE })
+  @MinLength(8, { message: PASSWORD_MESSAGE })
+  @MaxLength(128, { message: 'La contraseña no puede superar 128 caracteres.' })
+  password: string
+}
+
+export class UpdateMeDto {
+  @ApiProperty({ required: false, example: 'Camila Ramírez' })
+  @IsOptional()
+  @Transform(trim)
+  @IsString({ message: FULL_NAME_MESSAGE })
+  @MinLength(3, { message: FULL_NAME_MESSAGE })
+  @MaxLength(120, { message: 'El nombre no puede superar 120 caracteres.' })
+  fullName?: string
+
+  @ApiProperty({ required: false, example: 'camila@example.com' })
+  @IsOptional()
+  @Transform(normalizeEmail)
+  @IsEmail({}, { message: EMAIL_MESSAGE })
+  @MaxLength(254, { message: EMAIL_MESSAGE })
+  email?: string
+}
+
+export const INVITABLE_ROLES = ['RESTAURANT', 'COURIER'] as const satisfies readonly UserRole[]
+export type InvitableRole = (typeof INVITABLE_ROLES)[number]
+
+export class InviteProviderDto extends EmailField {
+  @ApiProperty({ example: 'Cocina de Doña María', minLength: 3, maxLength: 120 })
+  @Transform(trim)
+  @IsString({ message: FULL_NAME_MESSAGE })
+  @MinLength(3, { message: FULL_NAME_MESSAGE })
+  @MaxLength(120, { message: 'El nombre no puede superar 120 caracteres.' })
+  fullName: string
+
+  @ApiProperty({ enum: INVITABLE_ROLES })
+  @IsIn(INVITABLE_ROLES, { message: 'El rol debe ser RESTAURANT o COURIER.' })
+  role: InvitableRole
+}

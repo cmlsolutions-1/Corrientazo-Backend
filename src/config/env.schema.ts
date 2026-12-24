@@ -1,0 +1,130 @@
+import { z } from 'zod'
+
+/** Una variable vacía en `.env` (`KEY=`) se trata como ausente. */
+const optionalString = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.string().min(1).optional(),
+)
+
+const booleanString = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true')
+
+/**
+ * Integraciones de fases posteriores: opcionales en desarrollo y pruebas, obligatorias en
+ * producción para que un despliegue incompleto falle al arrancar y no en la primera petición.
+ */
+const PRODUCTION_ONLY_KEYS = [
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_MAPS_SERVER_KEY',
+  'WOMPI_PUBLIC_KEY',
+  'WOMPI_PRIVATE_KEY',
+  'WOMPI_EVENTS_SECRET',
+  'WOMPI_INTEGRITY_SECRET',
+] as const
+
+/** Duración como `<n><s|m|h|d>` (p. ej. 15m, 30d); se entrega en milisegundos. */
+const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const
+export function parseDuration(value: string): number {
+  const match = /^(\d+)([smhd])$/.exec(value)
+  if (!match) throw new Error('Duración inválida: ' + value)
+  return Number(match[1]) * UNIT_MS[match[2] as keyof typeof UNIT_MS]
+}
+const duration = (fallback: string) =>
+  z
+    .string()
+    .default(fallback)
+    .refine((value) => /^[1-9]\d*[smhd]$/.test(value), 'debe ser una duración como 15m, 1h o 30d')
+    .transform(parseDuration)
+
+const nodeEnvSchema = z.enum(['development', 'test', 'production']).default('development')
+const databaseUrlSchema = z.url({ protocol: /^postgres(ql)?$/ })
+
+/** Lo mínimo para el CLI de migraciones y los seeds, que no necesitan secretos de la API. */
+export const databaseEnvSchema = z.object({
+  NODE_ENV: nodeEnvSchema,
+  DATABASE_URL: databaseUrlSchema,
+})
+
+export type DatabaseEnv = z.infer<typeof databaseEnvSchema>
+
+export const envSchema = z
+  .object({
+    NODE_ENV: nodeEnvSchema,
+    PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    LOG_PRETTY: booleanString,
+    CORS_ORIGINS: z
+      .string()
+      .default('http://localhost:3000')
+      .transform((value) =>
+        value
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+      )
+      .pipe(z.array(z.url()).min(1)),
+
+    DATABASE_URL: databaseUrlSchema,
+
+    JWT_ACCESS_SECRET: z.string().min(32, 'debe tener al menos 32 caracteres'),
+    JWT_ACCESS_TTL: duration('15m'),
+    JWT_REFRESH_TTL: duration('30d'),
+    PASSWORD_RESET_TTL: duration('1h'),
+    INVITATION_TTL: duration('72h'),
+    /** URL pública del frontend: base de los enlaces de recuperación e invitación. */
+    APP_PUBLIC_URL: z.url().default('http://localhost:3000'),
+    AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(5),
+    AUTH_THROTTLE_TTL: duration('1m'),
+    /** Solo con NODE_ENV=development: el adaptador de correo de desarrollo registra los enlaces. */
+    MAIL_DEV_LOG_LINKS: booleanString,
+
+    S3_ENDPOINT: z.url(),
+    S3_REGION: z.string().min(1).default('us-east-1'),
+    S3_BUCKET: z.string().min(3),
+    S3_ACCESS_KEY_ID: z.string().min(1),
+    S3_SECRET_ACCESS_KEY: z.string().min(1),
+    S3_FORCE_PATH_STYLE: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+
+    GOOGLE_CLIENT_ID: optionalString,
+    GOOGLE_MAPS_SERVER_KEY: optionalString,
+    WOMPI_PUBLIC_KEY: optionalString,
+    WOMPI_PRIVATE_KEY: optionalString,
+    WOMPI_EVENTS_SECRET: optionalString,
+    WOMPI_INTEGRITY_SECRET: optionalString,
+  })
+  .superRefine((env, ctx) => {
+    if (env.NODE_ENV !== 'production') return
+    for (const key of PRODUCTION_ONLY_KEYS) {
+      if (!env[key]) {
+        ctx.addIssue({ code: 'custom', path: [key], message: 'es obligatoria en producción' })
+      }
+    }
+  })
+
+export type Env = z.infer<typeof envSchema>
+
+/**
+ * Valida las variables de entorno. El mensaje de error lista solo los nombres de las variables
+ * y el problema, nunca sus valores (pueden ser secretos).
+ */
+export function parseEnv(raw: Record<string, unknown>): Env {
+  return parseWith(envSchema, raw)
+}
+
+export function parseDatabaseEnv(raw: Record<string, unknown>): DatabaseEnv {
+  return parseWith(databaseEnvSchema, raw)
+}
+
+function parseWith<T extends z.ZodType>(schema: T, raw: Record<string, unknown>): z.infer<T> {
+  const result = schema.safeParse(raw)
+  if (result.success) return result.data
+  const problems = result.error.issues
+    .map((issue) => `  - ${issue.path.join('.') || '(raíz)'}: ${issue.message}`)
+    .join('\n')
+  throw new Error(`Configuración inválida:\n${problems}`)
+}
