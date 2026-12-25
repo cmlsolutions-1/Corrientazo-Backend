@@ -16,7 +16,9 @@ interface DemoOrder {
 
 /**
  * Pedidos de demostración de Camila en Cocina de Doña María (un plato de Frijoles):
- * - entregado y pagado (recaudo corroborado por el admin, como `DEMO-WOMPI-RECAUDO-1` del frontend);
+ * - entregado y pagado (recaudo corroborado por el admin, como `DEMO-WOMPI-RECAUDO-1` del frontend),
+ *   con las finanzas consolidadas y la entrega corroborada: listo para liquidar, como
+ *   `demoPayableOrder` (sin pagos a proveedores autorizados todavía);
  * - en preparación, pagado por webhook y asignado a Juan David;
  * - pendiente de pago (la tarea de expiración lo marcará VOIDED pasado PAYMENT_PENDING_TTL).
  */
@@ -72,10 +74,12 @@ async function insertOrder(manager: EntityManager, order: DemoOrder): Promise<vo
   await manager.query(
     `INSERT INTO customer_order (id, checkout_id, customer_id, restaurant_id, status,
        prep_estimate_minutes, food_subtotal, delivery_fee, food_commission_pct,
-       delivery_commission_pct, created_at)
+       delivery_commission_pct, finances_posted_at, created_at)
      SELECT $1, $2, $3, r.id, $4, p.prep_minutes, p.price,
        (SELECT fee FROM delivery_fee_tier WHERE city_id IS NULL ORDER BY max_km LIMIT 1),
-       r.service_commission_pct, $5, ${createdAt}
+       r.service_commission_pct, $5,
+       CASE WHEN $4::varchar = 'DELIVERED' THEN ${createdAt} + interval '45 minutes' END,
+       ${createdAt}
      FROM restaurant r JOIN product p ON p.restaurant_id = r.id
      WHERE r.id = $6 AND p.id = $7`,
     [
@@ -99,7 +103,10 @@ async function insertOrder(manager: EntityManager, order: DemoOrder): Promise<vo
   await insertHistory(manager, order, orderId, customerId, adminId)
 }
 
-/** Asignada a Juan David desde el checkout (RN-06); la entregada, recogida y entregada con QR. */
+/**
+ * Asignada a Juan David desde el checkout (RN-06); la entregada, recogida y entregada con QR y
+ * corroborada por el admin.
+ */
 async function insertDelivery(
   manager: EntityManager,
   order: DemoOrder,
@@ -112,9 +119,11 @@ async function insertDelivery(
   await manager.query(
     `INSERT INTO delivery (order_id, courier_id, assignment_status, assigned_at, accepted_at,
        pickup_qr_token, delivery_qr_token, picked_up_at, delivered_at, city_id, address_label,
-       address_line, sector, reference, latitude, longitude, distance_km)
+       address_line, sector, reference, latitude, longitude, distance_km, reviewed_at,
+       reviewed_by_user_id)
      SELECT $1, $2, $3, ${createdAt}, ${at(2)}, $5, $6, ${at(30)}, ${at(45)},
-       a.city_id, a.label, a.address_line, a.sector, a.reference, a.latitude, a.longitude, 0.3
+       a.city_id, a.label, a.address_line, a.sector, a.reference, a.latitude, a.longitude, 0.3,
+       ${at(60)}, $8
      FROM customer_address a WHERE a.id = $7`,
     [
       orderId,
@@ -124,6 +133,7 @@ async function insertDelivery(
       delivered ? qr(`${order.key}-pickup`) : null,
       delivered ? qr(`${order.key}-delivery`) : null,
       demoId('a1'),
+      delivered ? demoId('u-admin') : null,
     ],
   )
 }
@@ -232,6 +242,13 @@ async function insertHistory(
       to,
     })
     from = to
+  }
+  if (order.state === 'DELIVERED') {
+    events.push({
+      type: 'DELIVERY_REVIEWED',
+      description: 'Entrega corroborada por superadministración',
+      actor: adminId,
+    })
   }
   const start = Date.now() - order.hoursAgo * 3_600_000
   for (const [index, event] of events.entries()) {

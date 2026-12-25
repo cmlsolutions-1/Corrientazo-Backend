@@ -5,6 +5,7 @@ import {
   demoAddresses,
   demoCourierCompanies,
   demoCouriers,
+  demoPayoutAccounts,
   demoCustomMenuOptions,
   demoProducts,
   demoPromotions,
@@ -46,12 +47,14 @@ const EXPECTED_TABLES = [
   'order_payment',
   'password_reset_token',
   'payment_transaction',
+  'payout_account',
   'platform_payment_method',
   'platform_promotion',
   'product',
   'product_allergen',
   'product_ingredient',
   'promotion',
+  'provider_payout',
   'restaurant',
   'restaurant_service',
   'service_schedule',
@@ -76,10 +79,12 @@ const UPDATED_AT_TABLES = [
   'delivery_fee_tier',
   'order_payment',
   'payment_transaction',
+  'payout_account',
   'platform_payment_method',
   'platform_promotion',
   'product',
   'promotion',
+  'provider_payout',
   'restaurant',
   'restaurant_service',
   'service_schedule',
@@ -370,6 +375,16 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         'ck_delivery_failure',
         'ck_delivery_failure_resolved',
         'ck_delivery_failure_resolver',
+        'ck_payout_account_owner',
+        'ck_payout_account_label',
+        'ck_payout_account_masked',
+        'uq_provider_payout_order',
+        'ck_provider_payout_type',
+        'ck_provider_payout_amount',
+        'ck_provider_payout_pct',
+        'ck_provider_payout_paid',
+        'ck_provider_payout_dates',
+        'provider_payout_payout_account_id_fkey',
       ]),
     )
   })
@@ -428,6 +443,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       carts: demoUsers.filter((user) => user.role === 'CUSTOMER').length,
       courierCompanies: demoCourierCompanies.length,
       couriers: demoCouriers.length,
+      payoutAccounts: demoPayoutAccounts.length,
     })
     expect(await seedDemoData(dataSource, fastHasher)).toEqual({
       users: 0,
@@ -441,6 +457,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
       carts: 0,
       courierCompanies: 0,
       couriers: 0,
+      payoutAccounts: 0,
     })
     const defaults = await dataSource.query<Array<{ label: string }>>(
       'SELECT label FROM customer_address WHERE is_default',
@@ -875,6 +892,104 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     })
   })
 
+  describe('liquidaciones (schema.sql §9)', () => {
+    const q = (sql: string, params: unknown[] = []) => database.dataSource.query(sql, params)
+    const rejects = (sql: string, constraint: string, params: unknown[] = []) =>
+      expect(q(sql, params)).rejects.toMatchObject({ driverError: { constraint } })
+    const restaurant = (slug: string) => `(SELECT id FROM restaurant WHERE slug = '${slug}')`
+    const admin = `(SELECT id FROM app_user WHERE email = 'admin@corrientazo.demo')`
+    let orderId: string
+    let accountId: string
+
+    beforeAll(async () => {
+      const [{ id: checkoutId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO checkout (user_id, payment_method_code, delivery_mode, idempotency_key)
+         SELECT id, 'WOMPI', 'ASAP', gen_random_uuid() FROM app_user
+         WHERE email = 'cliente@corrientazo.demo' RETURNING id`,
+      )
+      ;[{ id: orderId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO customer_order (checkout_id, customer_id, restaurant_id, prep_estimate_minutes,
+           food_subtotal, delivery_fee, food_commission_pct, delivery_commission_pct)
+         SELECT $1, c.user_id, r.id, 30, 12000, 3000, 15, 10
+         FROM checkout c, restaurant r WHERE c.id = $1 AND r.slug = 'cocina-dona-maria'
+         RETURNING id`,
+        [checkoutId],
+      )
+      ;[{ id: accountId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `SELECT id FROM payout_account WHERE restaurant_id = ${restaurant('cocina-dona-maria')}`,
+      )
+    })
+
+    it('payout_account: un dueño, etiqueta, cuenta enmascarada y una sola activa', async () => {
+      const other = restaurant('fogon-abuela')
+      const insert = (owner: string, label: string, masked: string) =>
+        `INSERT INTO payout_account (restaurant_id, courier_id, beneficiary_label, destination_masked)
+         VALUES (${owner}, '${label}', '${masked}')`
+      await rejects(insert(`${other}, NULL`, 'X', '1234567890'), 'ck_payout_account_masked')
+      await rejects(insert(`${other}, NULL`, ' ', '••••1'), 'ck_payout_account_label')
+      await rejects(insert('NULL, NULL', 'X', '••••1'), 'ck_payout_account_owner')
+      await rejects(
+        insert(`${other}, (SELECT id FROM courier LIMIT 1)`, 'X', '••••1'),
+        'ck_payout_account_owner',
+      )
+      await q(insert(`${other}, NULL`, 'X', 'Banco ****1234'))
+      await rejects(
+        insert(`${other}, NULL`, 'Y', '••••5678'),
+        'uq_payout_account_active_restaurant',
+      )
+      await q(`UPDATE payout_account SET active = false WHERE restaurant_id = ${other}`)
+      await q(insert(`${other}, NULL`, 'Y', '••••5678'))
+      await q(`DELETE FROM payout_account WHERE restaurant_id = ${other}`)
+    })
+
+    it('provider_payout: uno por proveedor y pedido, montos, pago completo y referencia única', async () => {
+      const insert = (type: string, amount: number, pct = 15) =>
+        q(
+          `INSERT INTO provider_payout (order_id, beneficiary_type, payout_account_id,
+             beneficiary_label, destination_masked, amount, commission_pct, commission_amount,
+             authorized_by_user_id)
+           VALUES ($1, $2, $3, 'X', '••••1', $4, $5, 0, ${admin}) RETURNING id`,
+          [orderId, type, accountId, amount, pct],
+        ) as Promise<Array<{ id: string }>>
+      await expect(insert('RESTAURANT', 0)).rejects.toMatchObject({
+        driverError: { constraint: 'ck_provider_payout_amount' },
+      })
+      await expect(insert('PLATFORM', 1)).rejects.toMatchObject({
+        driverError: { constraint: 'ck_provider_payout_type' },
+      })
+      await expect(insert('RESTAURANT', 1, 101)).rejects.toMatchObject({
+        driverError: { constraint: 'ck_provider_payout_pct' },
+      })
+      const [{ id: first }] = await insert('RESTAURANT', 10200)
+      await expect(insert('RESTAURANT', 10200)).rejects.toMatchObject({
+        driverError: { constraint: 'uq_provider_payout_order' },
+      })
+      const [{ id: second }] = await insert('COURIER', 2700)
+      await rejects(
+        `UPDATE provider_payout SET wompi_reference = 'REF-A' WHERE id = $1`,
+        'ck_provider_payout_paid',
+        [first],
+      )
+      await rejects(
+        `UPDATE provider_payout SET wompi_reference = 'REF-A', paid_at = authorized_at - interval '1 minute',
+           paid_by_user_id = ${admin} WHERE id = $1`,
+        'ck_provider_payout_dates',
+        [first],
+      )
+      const pay = `UPDATE provider_payout SET wompi_reference = $2, paid_at = now(),
+        paid_by_user_id = ${admin} WHERE id = $1`
+      await q(pay, [first, 'REF-A'])
+      await rejects(pay, 'uq_provider_payout_wompi_ref', [second, 'ref-a'])
+      const [index] = await database.dataSource.query<Array<{ indexdef: string }>>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_provider_payout_wompi_ref'`,
+      )
+      expect(index.indexdef).toContain(
+        '(lower((wompi_reference)::text)) WHERE (wompi_reference IS NOT NULL)',
+      )
+      await q('DELETE FROM provider_payout WHERE order_id = $1', [orderId])
+    })
+  })
+
   it('la FK compuesta por rol impide quitarle el rol RESTAURANT al dueño (ADR-16)', async () => {
     await expect(
       database.dataSource.query(
@@ -942,6 +1057,44 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     ])
   })
 
+  it('el pedido entregado de demostración está listo para liquidar, como demoPayableOrder', async () => {
+    const [row] = await database.dataSource.query<
+      Array<{
+        posted: boolean
+        reviewed: boolean
+        reviewer: string
+        payouts: number
+        event: number
+      }>
+    >(
+      `SELECT o.finances_posted_at IS NOT NULL AS posted, d.reviewed_at >= d.delivered_at AS reviewed,
+         u.email::text AS reviewer,
+         (SELECT count(*)::int FROM provider_payout p WHERE p.order_id = o.id) AS payouts,
+         (SELECT count(*)::int FROM order_event e
+          WHERE e.order_id = o.id AND e.event_type = 'DELIVERY_REVIEWED') AS event
+       FROM customer_order o JOIN delivery d ON d.order_id = o.id
+       JOIN app_user u ON u.id = d.reviewed_by_user_id WHERE o.id = $1`,
+      [demoId('o-delivered')],
+    )
+    expect(row).toEqual({
+      posted: true,
+      reviewed: true,
+      reviewer: 'admin@corrientazo.demo',
+      payouts: 0,
+      event: 1,
+    })
+    const accounts = await database.dataSource.query<Array<{ owner: string; masked: string }>>(
+      `SELECT coalesce(r.name, cu.full_name) AS owner, a.destination_masked AS masked
+       FROM payout_account a LEFT JOIN restaurant r ON r.id = a.restaurant_id
+       LEFT JOIN courier c ON c.id = a.courier_id LEFT JOIN app_user cu ON cu.id = c.user_id
+       WHERE a.active ORDER BY masked`,
+    )
+    expect(accounts).toEqual([
+      { owner: 'Cocina de Doña María', masked: 'Cuenta demo ••••1234' },
+      { owner: 'Juan David', masked: 'Cuenta demo ••••5678' },
+    ])
+  })
+
   it('el down de todas las migraciones deja la base de datos limpia', async () => {
     const { dataSource } = database
     // Sin datos de demostración (TRUNCATE en cascada desde los usuarios), como en una BD nueva.
@@ -950,6 +1103,13 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(2) // FinanceTriggers, FinanceSchema
+    expect(
+      await count(
+        dataSource,
+        "SELECT count(*) AS n FROM pg_class WHERE relname IN ('payout_account', 'provider_payout')",
+      ),
+    ).toBe(0)
     await undo(2) // PaymentsTriggers, PaymentsSchema
     expect(
       await count(
@@ -978,7 +1138,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 15)
+    await undo(projectMigrations.length - 17)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

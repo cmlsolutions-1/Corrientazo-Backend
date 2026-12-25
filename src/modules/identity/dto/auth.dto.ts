@@ -1,6 +1,7 @@
-import { ApiProperty } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
 import {
+  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
@@ -9,7 +10,8 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator'
-import type { UserRole } from '../entities/app-user.entity.js'
+import { PageQueryDto } from '../../../common/pagination/page.dto.js'
+import { USER_ROLES, type UserRole } from '../entities/app-user.entity.js'
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
 const normalizeEmail = ({ value }: { value: unknown }) =>
@@ -102,6 +104,8 @@ export class UpdateMeDto {
 
 export const INVITABLE_ROLES = ['RESTAURANT', 'COURIER'] as const satisfies readonly UserRole[]
 export type InvitableRole = (typeof INVITABLE_ROLES)[number]
+/** Roles con invitación por enlace: los proveedores y el superadministrador. */
+export type InvitationRole = InvitableRole | 'SUPERADMIN'
 
 export class InviteProviderDto extends EmailField {
   @ApiProperty({ example: 'Cocina de Doña María', minLength: 3, maxLength: 120 })
@@ -114,4 +118,43 @@ export class InviteProviderDto extends EmailField {
   @ApiProperty({ enum: INVITABLE_ROLES })
   @IsIn(INVITABLE_ROLES, { message: 'El rol debe ser RESTAURANT o COURIER.' })
   role: InvitableRole
+}
+
+/** Alta de otro superadministrador: solo lo invita un superadministrador. */
+export class InviteSuperadminDto extends EmailField {
+  @ApiProperty({ example: 'Santiago Admin', minLength: 3, maxLength: 120 })
+  @Transform(trim)
+  @IsString({ message: FULL_NAME_MESSAGE })
+  @MinLength(3, { message: FULL_NAME_MESSAGE })
+  @MaxLength(120, { message: 'El nombre no puede superar 120 caracteres.' })
+  fullName: string
+}
+
+export class UpdateUserStatusDto {
+  @ApiProperty({ description: 'false = suspender: corta el acceso y cierra sus sesiones' })
+  @IsBoolean({ message: 'active debe ser verdadero o falso.' })
+  active: boolean
+}
+
+const toBoolean = ({ value }: { value: unknown }) =>
+  value === 'true' ? true : value === 'false' ? false : value
+
+export class AdminUsersQueryDto extends PageQueryDto {
+  @ApiPropertyOptional({ enum: USER_ROLES })
+  @IsOptional()
+  @IsIn(USER_ROLES, { message: `El rol debe ser uno de: ${USER_ROLES.join(', ')}.` })
+  role?: UserRole
+
+  @ApiPropertyOptional({ type: Boolean })
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean({ message: 'active debe ser true o false.' })
+  active?: boolean
+
+  @ApiPropertyOptional({ description: 'Busca en el nombre y el correo', maxLength: 120 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString({ message: 'q debe ser texto.' })
+  @MaxLength(120, { message: 'q admite máximo 120 caracteres.' })
+  q?: string
 }

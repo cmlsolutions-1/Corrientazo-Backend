@@ -6,7 +6,7 @@ export interface PasswordResetMail {
 }
 
 export interface InvitationMail extends PasswordResetMail {
-  role: 'RESTAURANT' | 'COURIER'
+  role: 'RESTAURANT' | 'COURIER' | 'SUPERADMIN'
 }
 
 /**

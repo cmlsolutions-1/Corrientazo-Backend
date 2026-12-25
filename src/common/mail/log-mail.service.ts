@@ -28,7 +28,7 @@ export class LogMailService extends MailService {
   }
 
   sendInvitation(mail: InvitationMail): Promise<void> {
-    this.record(`Invitación de proveedor (${mail.role})`, mail)
+    this.record(`Invitación (${mail.role})`, mail)
     return Promise.resolve()
   }
 

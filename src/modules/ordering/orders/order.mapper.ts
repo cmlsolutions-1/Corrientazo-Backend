@@ -26,6 +26,15 @@ export const ORDER_RELATIONS = {
   payments: true,
 } as const
 
+/**
+ * Las liquidaciones a los proveedores (montos y referencias de Wompi) son del admin: no salen en la
+ * historia del cliente ni del restaurante (el restaurante vería lo del domiciliario).
+ */
+const ADMIN_ONLY_EVENTS: ReadonlySet<OrderEvent['eventType']> = new Set([
+  'PAYOUT_AUTHORIZED',
+  'PAYOUT_PAID',
+])
+
 const itemCount = (order: CustomerOrder) =>
   (order.items ?? []).reduce((sum, item) => sum + item.quantity, 0)
 
@@ -70,7 +79,7 @@ export function toCustomerOrderDetail(
   return {
     ...toCustomerOrderSummary(order),
     items: toItems(order),
-    history: toHistory(events),
+    history: toHistory(events.filter((event) => !ADMIN_ONLY_EVENTS.has(event.eventType))),
     delivery: toCustomerDelivery(order),
   }
 }
@@ -105,7 +114,12 @@ export function toRestaurantOrderDetail(
     ...toRestaurantOrderSummary(order, customerName),
     items: toItems(order),
     // El cobro es del cliente y de Corrientazo: el restaurante no ve sus cambios (D-15).
-    history: toHistory(events.filter((event) => event.eventType !== 'PAYMENT_STATUS_CHANGED')),
+    history: toHistory(
+      events.filter(
+        (event) =>
+          event.eventType !== 'PAYMENT_STATUS_CHANGED' && !ADMIN_ONLY_EVENTS.has(event.eventType),
+      ),
+    ),
     delivery: toRestaurantDelivery(order),
   }
 }

@@ -356,6 +356,42 @@ Para usar Wompi de verdad: `PAYMENT_GATEWAY=wompi`, las cuatro llaves `WOMPI_*` 
 `WOMPI_API_URL=https://production.wompi.co/v1`. En el dashboard de Wompi, la URL de eventos es
 `https://<host>/v1/webhooks/wompi`.
 
+## Finanzas, liquidaciones y administración
+
+| Endpoint                                                           | Rol        | Qué hace                                                             |
+| ------------------------------------------------------------------ | ---------- | -------------------------------------------------------------------- |
+| `GET /v1/restaurant/me/finance` y `GET /v1/courier/me/finance`     | Proveedor  | Bruto, comisión y neto consolidados; neto pendiente y pagado         |
+| `GET /v1/admin/metrics?restaurantId=`                              | SUPERADMIN | Pedidos activos, restaurantes activos, ingreso de la plataforma      |
+| `GET/POST /v1/admin/commission-rules`                              | SUPERADMIN | Comisiones por defecto (solo inserción; la nueva rige desde ya)      |
+| `GET/POST/PATCH/DELETE /v1/admin/delivery-fee-tiers`               | SUPERADMIN | Tramos de distancia y tarifa (la tabla general no queda vacía)       |
+| `GET/POST/PATCH /v1/admin/platform-promotions`                     | SUPERADMIN | Promociones de Corrientazo: vigencia, pausar o activar               |
+| `GET/POST/PATCH /v1/admin/restaurants`                             | SUPERADMIN | Alta (RN-31, por invitación), comisión y suspensión                  |
+| `GET/PUT /v1/admin/{restaurants,couriers}/:id/payout-account`      | SUPERADMIN | Cuenta vinculada: beneficiario Wompi y cuenta enmascarada            |
+| `GET /v1/admin/payouts?status=PENDING\|PAID`                       | SUPERADMIN | Pedidos entregados con el estado de liquidación de cada proveedor    |
+| `POST /v1/admin/orders/:id/delivery-review`                        | SUPERADMIN | Corroborar la entrega (DELIVERY_REVIEWED)                            |
+| `POST /v1/admin/orders/:id/payouts/{restaurant,courier}/authorize` | SUPERADMIN | Autorizar el pago: copia cuenta, neto y comisión (PAYOUT_AUTHORIZED) |
+| `POST /v1/admin/orders/:id/payouts/{restaurant,courier}/paid`      | SUPERADMIN | Registrar el pago hecho en Wompi (`{ wompiReference }`, PAYOUT_PAID) |
+| `GET /v1/admin/orders?restaurantId=&status=`                       | SUPERADMIN | Pedidos de la plataforma (un estado o `ACTIVE`)                      |
+| `GET /v1/admin/users`, `PATCH /v1/admin/users/:id/status`          | SUPERADMIN | Usuarios; activar o suspender (revoca las sesiones)                  |
+| `POST /v1/admin/users/superadmins`                                 | SUPERADMIN | Alta de otro superadministrador por invitación                       |
+
+- **Liquidar** (RN-29, ADR-23): requiere el pedido DELIVERED con los dos QR y las finanzas
+  consolidadas, la entrega corroborada, el cobro de comida y domicilio aprobado (D-19), sin
+  reembolsos (D-18), cuenta vinculada y neto positivo; los motivos son los de `payoutReadiness` del
+  frontend (`blockedReason` en la respuesta, `details.reason` en el 409 `PAYOUT_NOT_READY`). Un
+  NO_RECIBIDO no se liquida (D-4). **No se mueve dinero:** el admin paga en "Pagos a terceros" de
+  Wompi y registra la referencia (única sin distinguir mayúsculas).
+- **Cuenta vinculada:** nunca el número completo; con `•` o `*` y a lo sumo cuatro dígitos visibles
+  (D-17). Una nueva desactiva la anterior; lo ya autorizado conserva su copia.
+- **Comisiones:** cada pedido guarda sus porcentajes. Una regla por defecto nueva solo afecta a los
+  proveedores que se creen después; cambiar la comisión de un proveedor, solo a sus pedidos futuros.
+- **Suspender** una cuenta corta el acceso desde la siguiente petición (403 `ACCOUNT_INACTIVE`, el
+  contrato de la Fase 1) y revoca sus refresh tokens. Nadie se suspende a sí mismo y siempre queda
+  un superadministrador activo. Los pedidos en curso no se tocan (D-20).
+- Los eventos PAYOUT_AUTHORIZED y PAYOUT_PAID solo los ve el admin (D-22).
+- Demostración: r1 y d1 tienen cuenta vinculada y el pedido entregado (COR-1050) queda corroborado,
+  listo para autorizar, como `demoPayableOrder` del frontend.
+
 ## Requisitos
 
 - Node.js 24 (mínimo 22.13) y npm 11.
@@ -520,7 +556,7 @@ principal si el cliente ya eligió otra. Todavía no siembra pedidos de demostra
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics, payments)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics, payments, admin)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 

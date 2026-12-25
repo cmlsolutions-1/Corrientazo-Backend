@@ -51,3 +51,10 @@ export class GoogleSessionResponseDto extends SessionResponseDto {
 export class MessageResponseDto {
   @ApiProperty() message: string
 }
+
+export class UserPageDto {
+  @ApiProperty({ type: UserResponseDto, isArray: true }) items: UserResponseDto[]
+  @ApiProperty() total: number
+  @ApiProperty() limit: number
+  @ApiProperty() offset: number
+}

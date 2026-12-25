@@ -4,10 +4,13 @@ import {
   IsBoolean,
   IsIn,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator'
@@ -172,6 +175,21 @@ export class UpdateCourierDto {
   @IsString({ message: 'La placa debe ser texto.' })
   @MaxLength(10, { message: 'La placa admite máximo 10 caracteres.' })
   vehiclePlate?: string | null
+
+  @ApiPropertyOptional({
+    example: 12,
+    minimum: 0,
+    maximum: 100,
+    description: 'Comisión de Corrientazo, %: aplica solo a pedidos que se le asignen después',
+  })
+  @ValidateIf((dto: UpdateCourierDto) => dto.serviceCommissionPct !== undefined)
+  @IsNumber(
+    { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false },
+    { message: 'La comisión debe estar entre 0 y 100.' },
+  )
+  @Min(0, { message: 'La comisión debe estar entre 0 y 100.' })
+  @Max(100, { message: 'La comisión debe estar entre 0 y 100.' })
+  serviceCommissionPct?: number
 
   @ApiPropertyOptional({ description: 'Conectar o desconectar (no con una novedad abierta)' })
   @IsOptional()

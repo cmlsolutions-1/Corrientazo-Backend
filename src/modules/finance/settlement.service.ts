@@ -19,12 +19,13 @@ export class SettlementService {
   ) {}
 
   /**
-   * Comisión de domicilio por defecto en la ciudad: la regla de la ciudad más reciente en vigor
-   * o, si no tiene, la global. Es la que usa el frontend sin domiciliario
-   * (`courier.serviceCommissionPct ?? config.deliveryCommissionPct`); la Fase 6 la reemplaza por
-   * la del domiciliario asignado.
+   * Comisiones por defecto en la ciudad: la regla de la ciudad más reciente en vigor o, si no
+   * tiene, la general (`v_current_commission_rule`). Se copian al crear un proveedor (ADR-14).
    */
-  async defaultDeliveryCommissionPct(cityId: string, at: Date): Promise<string> {
+  async defaultCommission(
+    cityId: string,
+    at: Date,
+  ): Promise<{ foodCommissionPct: string; deliveryCommissionPct: string }> {
     const [cityRule, globalRule] = await Promise.all(
       [cityId, null].map((id) =>
         this.rules.findOne({
@@ -36,7 +37,19 @@ export class SettlementService {
     const rule = cityRule ?? globalRule
     // Sin regla no hay comisión que copiar: es un error de configuración, no del cliente.
     if (!rule) throw new Error('No hay una regla de comisiones vigente (commission_rule)')
-    return rule.deliveryCommissionPct
+    return {
+      foodCommissionPct: rule.foodCommissionPct,
+      deliveryCommissionPct: rule.deliveryCommissionPct,
+    }
+  }
+
+  /**
+   * Comisión de domicilio por defecto en la ciudad. Es la que usa el frontend sin domiciliario
+   * (`courier.serviceCommissionPct ?? config.deliveryCommissionPct`); la Fase 6 la reemplaza por
+   * la del domiciliario asignado.
+   */
+  async defaultDeliveryCommissionPct(cityId: string, at: Date): Promise<string> {
+    return (await this.defaultCommission(cityId, at)).deliveryCommissionPct
   }
 
   /**

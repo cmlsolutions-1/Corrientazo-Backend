@@ -191,6 +191,10 @@ export class CourierAdminService {
     if (dto.companyId !== undefined) changes.companyId = dto.companyId
     if (dto.vehicleType !== undefined) changes.vehicleType = dto.vehicleType
     if (dto.vehiclePlate !== undefined) changes.vehiclePlate = dto.vehiclePlate
+    // Los pedidos ya creados conservan su porcentaje (ADR-14).
+    if (dto.serviceCommissionPct !== undefined) {
+      changes.serviceCommissionPct = dto.serviceCommissionPct.toFixed(2)
+    }
     if (Object.keys(changes).length) await this.couriers.update({ id }, changes)
     // Hallazgo 50: "Conectar" con una novedad abierta es 409, no se fuerza.
     if (dto.available !== undefined)

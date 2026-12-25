@@ -429,3 +429,24 @@ export const demoCouriers: DemoCourier[] = [
   { key: 'd3', userKey: 'u-courier3', companyKey: null, city: 'Pereira', phone: '3000000003', available: true, latitude: '4.793400', longitude: '-75.704200' },
   { key: 'd4', userKey: 'u-courier4', companyKey: null, city: 'Manizales', phone: '3000000004', available: false, latitude: '5.061200', longitude: '-75.501800' },
 ]
+
+/** Cuentas vinculadas de `createSeed` (r1 y d1), enmascaradas como exige `ck_payout_account_masked`. */
+export const demoPayoutAccounts: Array<{
+  key: string
+  owner: { restaurant: string } | { courier: string }
+  beneficiaryLabel: string
+  destinationMasked: string
+}> = [
+  {
+    key: 'pa-r1',
+    owner: { restaurant: 'r1' },
+    beneficiaryLabel: 'Doña María · DEMO',
+    destinationMasked: 'Cuenta demo ••••1234',
+  },
+  {
+    key: 'pa-d1',
+    owner: { courier: 'd1' },
+    beneficiaryLabel: 'Juan David · DEMO',
+    destinationMasked: 'Cuenta demo ••••5678',
+  },
+]

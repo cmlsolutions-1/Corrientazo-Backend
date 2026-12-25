@@ -5,6 +5,7 @@ import { demoId } from './demo-id.js'
 import { insertReturningCount } from './insert-returning-count.js'
 import { seedCustomMenuOptions, seedProducts, seedPromotions } from './seed-catalog.js'
 import { seedAddresses, seedCarts } from './seed-customer-account.js'
+import { seedPayoutAccounts } from './seed-finance.js'
 import { seedCourierCompanies, seedCouriers } from './seed-logistics.js'
 import { loadCityIds, seedRestaurants, seedServices } from './seed-restaurants.js'
 
@@ -26,6 +27,7 @@ export interface SeedSummary {
   carts: number
   courierCompanies: number
   couriers: number
+  payoutAccounts: number
 }
 
 /**
@@ -55,6 +57,8 @@ export async function seedDemoData(
     // desde `npm run seed`: las pruebas necesitan una base sin pedidos.
     const courierCompanies = await seedCourierCompanies(manager)
     const couriers = await seedCouriers(manager, cityIds)
+    // Fase 8 (liquidaciones).
+    const payoutAccounts = await seedPayoutAccounts(manager)
     return {
       users,
       restaurants,
@@ -67,6 +71,7 @@ export async function seedDemoData(
       carts,
       courierCompanies,
       couriers,
+      payoutAccounts,
     }
   })
 }

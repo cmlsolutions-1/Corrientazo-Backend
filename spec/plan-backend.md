@@ -312,15 +312,45 @@ una vez; firma inválida 401; monto o referencia distintos sin cambios; recaudo 
 duplicar; referencia repetida 409; cancelación pagada → REFUND, no pagada → REJECTED; expiración;
 solo SUPERADMIN cobra. **Cumplida con el simulador** (`test/payments.e2e-spec.ts`).
 
-### Fase 8 · Finanzas, reseñas, notificaciones y administración (L)
-- [ ] Finanzas: `GET /restaurant/me/finance` y `GET /courier/me/finance` (bruto, comisión y neto de los pedidos con `finances_posted_at`); `GET /admin/metrics`.
-- [ ] Configuración del admin: nueva `commission_rule` por defecto (global o por ciudad), CRUD de `delivery_fee_tier` (límites positivos y únicos, tarifas enteras ≥ 0).
-- [ ] Proveedores (`POST /admin/couriers` y `PATCH` de datos y disponibilidad ya existen desde la
-      Fase 6): `POST /admin/restaurants` y `POST /admin/couriers` (crean el usuario, el perfil con la comisión por defecto vigente y, para el restaurante, sus tres servicios inactivos; geocodifican la dirección), `PATCH` de comisión, `PUT …/payout-account` (beneficiario Wompi + cuenta enmascarada; desactiva la anterior), activar o suspender.
-- [ ] Promociones de Corrientazo: CRUD de `platform_promotion`, pausar o activar.
-- [ ] Liquidaciones (`PayoutService`, equivalente a `payoutReadiness`): `GET /admin/payouts?status=` (pedidos entregados con su estado de liquidación y desglose), `POST /admin/orders/:id/delivery-review` (corroborar entrega, evento DELIVERY_REVIEWED), `POST /admin/orders/:id/payouts/:beneficiary/authorize` (copia cuenta, monto y comisión) y `POST …/paid` (`{ wompiReference }`). Eventos PAYOUT_AUTHORIZED y PAYOUT_PAID.
-- [ ] Finanzas del proveedor: neto pendiente y pagado según `provider_payout`.
-- [ ] Admin: listado de pedidos con filtros (restaurante y estado), activar o suspender usuarios, alta de superadministradores.
+### Fase 8 · Finanzas, reseñas, notificaciones y administración (L) · **parte A terminada** (D-17 a D-22 provisionales, ver §9)
+
+**Parte A: finanzas, configuración, proveedores, promociones, liquidaciones y administración.**
+- [x] Finanzas del proveedor: `GET /restaurant/me/finance` y `GET /courier/me/finance` (`FinancePanel`):
+      bruto, comisión y neto de los pedidos con `finances_posted_at` (porcentaje histórico de cada uno),
+      neto pendiente (sin pago registrado) y pagado (`provider_payout`), y la lista paginada con el
+      estado de pago (PENDING, AUTHORIZED, PAID).
+- [x] `GET /admin/metrics?restaurantId=`: pedidos activos, restaurantes activos, "Ingreso plataforma"
+      (comisiones − descuentos de Corrientazo de los pedidos consolidados) y entregados, cancelados,
+      rechazados y no recibidos, como el panel del admin.
+- [x] Configuración: `GET/POST /admin/commission-rules` (solo inserción; la nueva rige desde ya para
+      proveedores y pedidos nuevos, general o por ciudad) y CRUD de `/admin/delivery-fee-tiers` (límites
+      positivos y únicos, tarifas enteras ≥ 0; la tabla general no queda vacía, D-21).
+- [x] Proveedores: `GET/POST/PATCH /admin/restaurants` (RN-31: usuario por invitación de la Fase 1,
+      comisión por defecto vigente en la ciudad, tres servicios inactivos, coordenadas marcadas por el
+      admin; sin geocodificar, D-3, y sin copiar las de otro restaurante, hallazgo 48). `PATCH` de la
+      comisión (restaurante y domiciliario: solo pedidos futuros) y suspensión del restaurante.
+      `GET/PUT /admin/{restaurants|couriers}/:id/payout-account` (beneficiario Wompi + cuenta
+      enmascarada; desactiva la anterior en la misma transacción; sin máscara es 400, D-17). El alta de
+      domiciliarios (Fase 6) ya copiaba la comisión vigente: se comprobó.
+- [x] Promociones de Corrientazo: `GET/POST/PATCH /admin/platform-promotions` (vigencia, pausar o
+      activar). Cuál aplica a un pedido sigue en `platformDiscountFor` (`settlement.ts`).
+- [x] Liquidaciones (`PayoutService` y `payoutReadiness` puro en `finance/payouts/payout-rules.ts`):
+      `GET /admin/payouts?status=PENDING|PAID`, `GET /admin/orders/:id/payouts`,
+      `POST /admin/orders/:id/delivery-review` (DELIVERY_REVIEWED), `POST …/payouts/:beneficiary/authorize`
+      (copia cuenta, monto y comisión; PAYOUT_AUTHORIZED) y `POST …/paid` (`{ wompiReference }`, única sin
+      distinguir mayúsculas; PAYOUT_PAID). Pedido bloqueado `FOR UPDATE`, `uq_provider_payout_order` y
+      `UPDATE … WHERE paid_at IS NULL`: dos autorizaciones o dos pagos simultáneos se aplican una vez.
+      No se liquida un NO_RECIBIDO (D-4) ni un pedido con REFUND (D-18). No mueve dinero.
+- [x] Admin: `GET /admin/orders?restaurantId=&status=` (un estado o ACTIVE), `GET /admin/users`,
+      `PATCH /admin/users/:id/status` (suspender corta el acceso en la siguiente petición y revoca los
+      refresh tokens; ni a sí mismo ni al último superadmin activo) y `POST /admin/users/superadmins`.
+- [x] Tablas `payout_account` y `provider_payout` (migración generada `FinanceSchema`; índice
+      `lower(wompi_reference)` y triggers en `FinanceTriggers`). `v_current_commission_rule` ya existía.
+- [x] Seeds: cuentas vinculadas de r1 y d1 (`createSeed()`); el pedido entregado de demostración queda
+      con finanzas consolidadas y entrega corroborada, listo para liquidar, como `demoPayableOrder` (sin
+      liquidaciones: el frontend no siembra ninguna).
+
+**Parte B (pendiente).**
 - [ ] Reseñas: `POST /orders/:id/review` (solo DELIVERED del propio cliente; subida firmada de hasta 3 fotos), `GET /restaurants/:id/reviews`, `GET /products/:id/reviews`, respuesta y reporte del restaurante, cola de moderación del admin.
 - [ ] Casos NO_RECIBIDO: `GET /admin/delivery-failures` y `POST …/resolve` ya existen (Fase 6, solo
       registran la revisión); falta lo que decida D-4 sobre el dinero.
@@ -409,6 +439,12 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 | D-14 | `order_payment` no tiene estado CANCELLED: ¿cómo queda el cobro de un pedido rechazado o cancelado antes de pagarse? ¿Quién ejecuta los reembolsos? **Pendiente; implementado provisionalmente:** los conceptos PENDING pasan a REJECTED (no se cobrarán), con quien rechazó o canceló en `status_changed_by_user_id` y un evento PAYMENT_STATUS_CHANGED. El CHARGE de la compra no se toca (puede cubrir otros pedidos vivos; si nadie paga, expira). Si ya se pagó: REFUND pendiente; el admin lo ejecuta fuera del sistema y lo registra (`POST /admin/refunds/:id/execution`); no se llama a la API de reembolsos. Código: `PaymentLedger.orderReleased` y `PaymentAdminService.executeRefund` | 7 |
 | D-15 | ¿El restaurante puede confirmar un pedido cuyo pago no está aprobado? ¿Qué antigüedad máxima se acepta en un evento de Wompi (reintenta hasta 24 h después y no está documentado si conserva el `timestamp` original)? **Pendiente; implementado provisionalmente:** el restaurante puede confirmar sin pago aprobado, como el frontend (no lo condiciona), y no ve el estado del cobro; `PAYMENT_WEBHOOK_MAX_AGE` = **25h**. Código: `OrderTransitionsService` (sin cambios) y `WompiFormatGateway.parseEvent` | 7 |
 | D-16 | ¿Cómo reintenta el cliente el pago de una compra rechazada o expirada? Wompi podría aceptar otro intento con la misma referencia. **Pendiente; implementado provisionalmente:** no hay reintento: `payment.session` solo sale mientras el cobro está PENDING; si después llega un APPROVED con la misma referencia, se acepta (D-13). Código: `CheckoutPaymentsService.forCheckout` | 7 |
+| D-17 | ¿Cómo se valida que la cuenta vinculada esté enmascarada? El frontend solo exige `•` o `*` (`/[•*]/`). **Pendiente; implementado provisionalmente:** además de la máscara, a lo sumo **cuatro dígitos visibles** en total, para que nunca se guarde un número completo con un asterisco; si no, 400. Código: `isMaskedDestination` (`src/modules/finance/payouts/payout-rules.ts`) | 8 |
+| D-18 | ¿Se liquida a los proveedores un pedido con reembolso? El frontend no lo contempla. **Pendiente; implementado provisionalmente:** no: con cualquier transacción REFUND del pedido (pendiente o ejecutada) la autorización es 409 `PAYOUT_NOT_READY` (`REFUND_INVOLVED`). Registrar el pago de algo ya autorizado no se bloquea (el admin ya pagó en Wompi). Junto con D-4: un NO_RECIBIDO nunca llega a DELIVERED y no se liquida. Código: `payoutReadiness` | 8 |
+| D-19 | ¿Qué cobro hay que corroborar para liquidar? El frontend mira `foodPaymentStatus` para los dos proveedores. **Pendiente; implementado provisionalmente:** los dos conceptos del pedido (comida y domicilio) APPROVED, para cualquiera de los dos proveedores (con D-9 se cobran juntos). Código: `PayoutService.contexts` (`src/modules/finance/payouts/payout.service.ts`) | 8 |
+| D-20 | ¿Qué pasa con los pedidos en curso al suspender un domiciliario, un restaurante o su cuenta? **Pendiente; implementado provisionalmente:** nada automático: la suspensión corta el acceso (y el restaurante deja de recibir pedidos), pero las entregas asignadas y los pedidos abiertos siguen como están; el admin reasigna (`PUT /admin/orders/:id/courier`) o gestiona. Código: `UsersService.setActive` y `AdminRestaurantsService.update` | 8 |
+| D-21 | ¿Se pueden borrar tramos de la tarifa? **Pendiente; implementado provisionalmente:** sí (como el frontend, que reemplaza la lista; ningún pedido los referencia: copian la tarifa), salvo el último de la tabla general (409 `LAST_FEE_TIER`). Código: `FinanceConfigService.deleteTier` (`src/modules/finance/admin/finance-config.service.ts`) | 8 |
+| D-22 | ¿Quién ve los eventos de liquidación en la historia del pedido? El frontend los muestra a todos. **Pendiente; implementado provisionalmente:** PAYOUT_AUTHORIZED y PAYOUT_PAID (montos y referencias de Wompi) solo los ve el admin; DELIVERY_REVIEWED sí aparece al cliente y al restaurante. Código: `ADMIN_ONLY_EVENTS` (`src/modules/ordering/orders/order.mapper.ts`) | 8 |
 
 ## 10. Definición de terminado (por historia)
 

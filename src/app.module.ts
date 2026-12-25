@@ -11,6 +11,7 @@ import { buildLoggerOptions } from './common/logging/logger.options.js'
 import { createValidationPipe } from './common/validation/validation.pipe.js'
 import { type Env, parseEnv } from './config/env.schema.js'
 import { buildDataSourceOptions } from './database/database.options.js'
+import { AdminModule } from './modules/admin/admin.module.js'
 import { CatalogModule } from './modules/catalog/catalog.module.js'
 import { CustomerAccountModule } from './modules/customer-account/customer-account.module.js'
 import { HealthModule } from './modules/health/health.module.js'
@@ -57,6 +58,7 @@ import { TerritoryModule } from './modules/territory/territory.module.js'
     CatalogModule,
     CustomerAccountModule,
     OrderingModule,
+    AdminModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

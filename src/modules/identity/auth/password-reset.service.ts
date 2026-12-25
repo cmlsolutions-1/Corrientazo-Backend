@@ -5,7 +5,7 @@ import { type DataSource, type EntityManager, IsNull } from 'typeorm'
 import { DomainException } from '../../../common/errors/domain.exception.js'
 import { MailService } from '../../../common/mail/mail.service.js'
 import type { Env } from '../../../config/env.schema.js'
-import type { InvitableRole } from '../dto/auth.dto.js'
+import type { InvitationRole } from '../dto/auth.dto.js'
 import { AppUser } from '../entities/app-user.entity.js'
 import { PasswordResetToken } from '../entities/password-reset-token.entity.js'
 import { generateOpaqueToken, hashOpaqueToken } from './opaque-token.js'
@@ -103,11 +103,11 @@ export class PasswordResetService {
     })
   }
 
-  /** Crea el enlace de invitación de un proveedor recién creado (dentro de su transacción). */
+  /** Crea el enlace de invitación de una cuenta recién creada (proveedor o superadministrador) (dentro de su transacción). */
   async createInvitation(
     manager: EntityManager,
     user: AppUser,
-    role: InvitableRole,
+    role: InvitationRole,
   ): Promise<() => Promise<void>> {
     const { token, expiresAt } = await this.createToken(manager, user.id, this.invitationTtlMs)
     // El correo se envía después del commit: devolverlo como tarea evita mandar un enlace de una
