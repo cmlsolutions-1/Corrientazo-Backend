@@ -43,7 +43,8 @@ export interface OrderStatusChange {
  * ejecuta en la misma transacción (`manager`): si falla, no queda nada a medias.
  * - Fase 6 (logística, `DeliveryLifecycleHooks`): crear `delivery` y asignar el domiciliario;
  *   generar el QR de recogida en READY; liberar la entrega al rechazar o cancelar (D-6).
- * - Fase 7 (pagos): crear `order_payment` FOOD y DELIVERY en PENDING.
+ * - Fase 7 (pagos, `PaymentLifecycleHooks`): `order_payment` FOOD y DELIVERY en PENDING y el cobro
+ *   único de la compra; reembolso pendiente o cobro anulado al rechazar o cancelar.
  */
 export abstract class OrderLifecycleHooks {
   abstract ordersCreated(

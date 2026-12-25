@@ -18,7 +18,8 @@ export function resolveRequestId(req: IncomingMessage, res: ServerResponse): str
 
 /**
  * Logs JSON (pino) con un id por petición, que también se devuelve en `X-Request-Id`.
- * Las cabeceras con credenciales se ocultan; nunca se registran cuerpos de petición.
+ * Las cabeceras con credenciales, la clave de idempotencia y la firma de los eventos de la pasarela
+ * se ocultan; nunca se registran cuerpos de petición (tampoco el del webhook).
  */
 export function buildLoggerOptions(
   env: Pick<Env, 'LOG_LEVEL' | 'LOG_PRETTY'>,
@@ -33,6 +34,8 @@ export function buildLoggerOptions(
           'req.headers.authorization',
           'req.headers.cookie',
           'req.headers["x-api-key"]',
+          'req.headers["idempotency-key"]',
+          'req.headers["x-event-checksum"]',
           'res.headers["set-cookie"]',
         ],
         censor: '[oculto]',

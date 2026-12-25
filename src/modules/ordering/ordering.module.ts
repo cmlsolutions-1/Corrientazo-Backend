@@ -2,11 +2,12 @@ import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { CustomerAccountModule } from '../customer-account/customer-account.module.js'
 import { AppUser } from '../identity/entities/app-user.entity.js'
-import { DeliveryLifecycleHooks } from '../logistics/delivery-lifecycle.hooks.js'
 import { LogisticsModule } from '../logistics/logistics.module.js'
+import { PaymentsModule } from '../payments/payments.module.js'
 import { RestaurantsModule } from '../restaurants/restaurants.module.js'
 import { CheckoutController } from './checkout/checkout.controller.js'
 import { CheckoutService } from './checkout/checkout.service.js'
+import { CompositeOrderLifecycleHooks } from './composite-lifecycle.hooks.js'
 import { Checkout } from './entities/checkout.entity.js'
 import { CustomerOrder } from './entities/customer-order.entity.js'
 import { OrderEvent } from './entities/order-event.entity.js'
@@ -21,8 +22,7 @@ import { RestaurantOrdersController } from './orders/restaurant-orders.controlle
 
 /**
  * Compra y pedidos: checkout, pedidos, máquina de estados y su historial. La entrega y el cobro
- * se enganchan con `OrderLifecycleHooks`: hoy la logística (`DeliveryLifecycleHooks`); los pagos,
- * en la Fase 7.
+ * se enganchan con `OrderLifecycleHooks` (`CompositeOrderLifecycleHooks`): logística y pagos.
  */
 @Module({
   imports: [
@@ -37,6 +37,7 @@ import { RestaurantOrdersController } from './orders/restaurant-orders.controlle
     CustomerAccountModule,
     RestaurantsModule,
     LogisticsModule,
+    PaymentsModule,
   ],
   controllers: [CheckoutController, CustomerOrdersController, RestaurantOrdersController],
   providers: [
@@ -44,7 +45,7 @@ import { RestaurantOrdersController } from './orders/restaurant-orders.controlle
     OrdersService,
     OrderTransitionsService,
     OrderEventsLogListener,
-    { provide: OrderLifecycleHooks, useExisting: DeliveryLifecycleHooks },
+    { provide: OrderLifecycleHooks, useClass: CompositeOrderLifecycleHooks },
   ],
   exports: [OrderTransitionsService],
 })

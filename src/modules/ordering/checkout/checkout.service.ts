@@ -13,6 +13,7 @@ import { CartService } from '../../customer-account/cart/cart.service.js'
 import { Product } from '../../catalog/entities/product.entity.js'
 import { CartItem } from '../../customer-account/entities/cart-item.entity.js'
 import { PlatformPaymentMethod } from '../../finance/entities/platform-payment-method.entity.js'
+import { CheckoutPaymentsService } from '../../payments/checkout-payments.service.js'
 import type { CheckoutResultDto, CreateCheckoutDto } from '../dto/checkout.dto.js'
 import { Checkout } from '../entities/checkout.entity.js'
 import { CustomerOrder } from '../entities/customer-order.entity.js'
@@ -49,6 +50,9 @@ export interface CheckoutOutcome {
  * Concurrencia: la fila del carrito se bloquea (`FOR UPDATE`), así que dos envíos del mismo
  * cliente se serializan y el segundo con la misma Idempotency-Key devuelve el primero. Entre
  * clientes distintos, `UPDATE … WHERE stock >= q` decide quién se lleva la última unidad.
+ *
+ * El cobro (Fase 7) lo crea `PaymentLifecycleHooks` en la misma transacción: un CHARGE por la suma
+ * de los totales calculados aquí; la respuesta trae los datos firmados para abrir Wompi.
  */
 @Injectable()
 export class CheckoutService {
@@ -58,6 +62,7 @@ export class CheckoutService {
     private readonly quotes: CartQuoteService,
     private readonly hooks: OrderLifecycleHooks,
     private readonly events: EventEmitter2,
+    private readonly payments: CheckoutPaymentsService,
   ) {}
 
   async checkout(
@@ -197,6 +202,13 @@ export class CheckoutService {
     }
   }
 
+  /** La compra de un cliente (la de otro es 404), con el estado de su cobro. */
+  async loadForCustomer(userId: string, checkoutId: string): Promise<CheckoutResultDto> {
+    const owned = await this.dataSource.getRepository(Checkout).existsBy({ id: checkoutId, userId })
+    if (!owned) throw OrderingErrors.checkoutNotFound()
+    return this.load(checkoutId)
+  }
+
   async load(checkoutId: string): Promise<CheckoutResultDto> {
     const checkout = await this.dataSource.getRepository(Checkout).findOneOrFail({
       where: { id: checkoutId },
@@ -212,6 +224,7 @@ export class CheckoutService {
       paymentMethodCode: checkout.paymentMethodCode,
       total: orders.reduce((sum, order) => sum + BigInt(order.total), 0n).toString(),
       orders,
+      payment: await this.payments.forCheckout(checkout.id),
       createdAt: checkout.createdAt.toISOString(),
     }
   }

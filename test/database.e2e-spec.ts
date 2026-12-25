@@ -11,14 +11,16 @@ import {
   demoRestaurants,
   demoUsers,
 } from '../src/database/seeds/demo-data.js'
+import { demoId } from '../src/database/seeds/demo-id.js'
 import { seedDemoData } from '../src/database/seeds/seed-demo-data.js'
+import { seedDemoOrders } from '../src/database/seeds/seed-orders.js'
 import {
   createTestDatabase,
   projectMigrations,
   type TestDatabase,
 } from './support/test-database.js'
 
-/** Tablas creadas hasta la Fase 6 (logística). Crece fase a fase. */
+/** Tablas creadas hasta la Fase 7 (pagos). Crece fase a fase. */
 const EXPECTED_TABLES = [
   'allergen',
   'app_user',
@@ -41,7 +43,9 @@ const EXPECTED_TABLES = [
   'order_event',
   'order_item',
   'order_item_option',
+  'order_payment',
   'password_reset_token',
+  'payment_transaction',
   'platform_payment_method',
   'platform_promotion',
   'product',
@@ -70,6 +74,8 @@ const UPDATED_AT_TABLES = [
   'customer_order',
   'delivery',
   'delivery_fee_tier',
+  'order_payment',
+  'payment_transaction',
   'platform_payment_method',
   'platform_promotion',
   'product',
@@ -787,6 +793,88 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     })
   })
 
+  describe('pagos (schema.sql §9)', () => {
+    const q = (sql: string) => database.dataSource.query(sql)
+    const rejects = (sql: string, constraint: string) =>
+      expect(q(sql)).rejects.toMatchObject({ driverError: { constraint } })
+    let orderId: string
+    let checkoutId: string
+
+    beforeAll(async () => {
+      ;[{ id: checkoutId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO checkout (user_id, payment_method_code, delivery_mode, idempotency_key)
+         SELECT id, 'WOMPI', 'ASAP', gen_random_uuid() FROM app_user
+         WHERE email = 'cliente@corrientazo.demo' RETURNING id`,
+      )
+      ;[{ id: orderId }] = await database.dataSource.query<Array<{ id: string }>>(
+        `INSERT INTO customer_order (checkout_id, customer_id, restaurant_id, prep_estimate_minutes,
+           food_subtotal, delivery_fee, food_commission_pct, delivery_commission_pct)
+         SELECT $1, c.user_id, r.id, 30, 12000, 3000, 15, 10
+         FROM checkout c, restaurant r WHERE c.id = $1 AND r.slug = 'cocina-dona-maria'
+         RETURNING id`,
+        [checkoutId],
+      )
+    })
+
+    it('order_payment: un concepto por pedido y estados válidos', async () => {
+      await q(`INSERT INTO order_payment (order_id, concept) VALUES ('${orderId}', 'FOOD')`)
+      await rejects(
+        `INSERT INTO order_payment (order_id, concept) VALUES ('${orderId}', 'FOOD')`,
+        'uq_order_payment',
+      )
+      await rejects(
+        `INSERT INTO order_payment (order_id, concept) VALUES ('${orderId}', 'TIP')`,
+        'ck_order_payment_concept',
+      )
+      await rejects(
+        `UPDATE order_payment SET status = 'CANCELLED' WHERE order_id = '${orderId}'`,
+        'ck_order_payment_status',
+      )
+    })
+
+    it('payment_transaction: monto, moneda, tipo, idempotencia, referencia y corroboración', async () => {
+      const insert = (columns: string, values: string) =>
+        q(
+          `INSERT INTO payment_transaction (checkout_id, transaction_type, gateway, idempotency_key,
+             amount${columns}) VALUES ('${checkoutId}', 'CHARGE', 'WOMPI', gen_random_uuid(),
+             15000${values})`,
+        )
+      await insert('', '')
+      await insert('', '') // dos sin referencia: el índice único es parcial
+      await expect(
+        q(`INSERT INTO payment_transaction (checkout_id, transaction_type, gateway, idempotency_key,
+             amount) VALUES ('${checkoutId}', 'CHARGE', 'WOMPI', gen_random_uuid(), 0)`),
+      ).rejects.toMatchObject({ driverError: { constraint: 'ck_payment_transaction_amount' } })
+      await expect(insert(', currency', ", 'cop'")).rejects.toMatchObject({
+        driverError: { constraint: 'ck_payment_transaction_currency' },
+      })
+      await expect(
+        q(`INSERT INTO payment_transaction (checkout_id, transaction_type, gateway, idempotency_key,
+             amount) VALUES ('${checkoutId}', 'PAYOUT', 'WOMPI', gen_random_uuid(), 1)`),
+      ).rejects.toMatchObject({ driverError: { constraint: 'ck_payment_transaction_type' } })
+      await insert(', gateway_reference', ", 'REF-1'")
+      await expect(insert(', gateway_reference', ", 'REF-1'")).rejects.toMatchObject({
+        driverError: { constraint: 'uq_payment_transaction_gateway_ref' },
+      })
+      await expect(insert(', status', ", 'REFUNDED'")).rejects.toMatchObject({
+        driverError: { constraint: 'ck_payment_transaction_status' },
+      })
+      await expect(
+        insert(
+          ', confirmed_by_user_id',
+          ", (SELECT id FROM app_user WHERE email = 'admin@corrientazo.demo')",
+        ),
+      ).rejects.toMatchObject({ driverError: { constraint: 'ck_payment_transaction_confirmed' } })
+      const [key] = await database.dataSource.query<Array<{ idempotency_key: string }>>(
+        `SELECT idempotency_key FROM payment_transaction LIMIT 1`,
+      )
+      await expect(
+        q(`INSERT INTO payment_transaction (checkout_id, transaction_type, gateway, idempotency_key,
+             amount) VALUES ('${checkoutId}', 'CHARGE', 'WOMPI', '${key.idempotency_key}', 1)`),
+      ).rejects.toMatchObject({ driverError: { constraint: 'uq_payment_transaction_idempotency' } })
+    })
+  })
+
   it('la FK compuesta por rol impide quitarle el rol RESTAURANT al dueño (ADR-16)', async () => {
     await expect(
       database.dataSource.query(
@@ -821,6 +909,39 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(database.dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(23)
   })
 
+  it('los pedidos de demostración (npm run seed) son coherentes e idempotentes', async () => {
+    const { dataSource } = database
+    expect(await seedDemoOrders(dataSource)).toBe(3)
+    expect(await seedDemoOrders(dataSource)).toBe(0)
+    const rows = await dataSource.query<
+      Array<{ status: string; charge: string; total: string; payments: string[] }>
+    >(
+      `SELECT o.status, t.status AS charge, (t.amount = o.total_amount)::text AS total,
+         array_agg(op.status ORDER BY op.concept) AS payments
+       FROM customer_order o
+       JOIN payment_transaction t ON t.checkout_id = o.checkout_id AND t.transaction_type = 'CHARGE'
+       JOIN order_payment op ON op.order_id = o.id
+       WHERE o.id = ANY($1::uuid[])
+       GROUP BY o.status, t.status, t.amount, o.total_amount ORDER BY o.status`,
+      [['o-delivered', 'o-preparing', 'o-pending-payment'].map((key) => demoId(key))],
+    )
+    expect(rows).toEqual([
+      {
+        status: 'DELIVERED',
+        charge: 'APPROVED',
+        total: 'true',
+        payments: ['APPROVED', 'APPROVED'],
+      },
+      { status: 'PENDING', charge: 'PENDING', total: 'true', payments: ['PENDING', 'PENDING'] },
+      {
+        status: 'PREPARING',
+        charge: 'APPROVED',
+        total: 'true',
+        payments: ['APPROVED', 'APPROVED'],
+      },
+    ])
+  })
+
   it('el down de todas las migraciones deja la base de datos limpia', async () => {
     const { dataSource } = database
     // Sin datos de demostración (TRUNCATE en cascada desde los usuarios), como en una BD nueva.
@@ -829,6 +950,13 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(2) // PaymentsTriggers, PaymentsSchema
+    expect(
+      await count(
+        dataSource,
+        "SELECT count(*) AS n FROM pg_class WHERE relname IN ('order_payment', 'payment_transaction')",
+      ),
+    ).toBe(0)
     await undo(2) // LogisticsTriggers, LogisticsSchema
     expect(
       await count(dataSource, "SELECT count(*) AS n FROM pg_class WHERE relname = 'delivery'"),
@@ -850,7 +978,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 13)
+    await undo(projectMigrations.length - 15)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

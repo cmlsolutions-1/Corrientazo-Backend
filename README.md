@@ -8,8 +8,9 @@ domiciliarios y un administrador. NestJS + TypeORM + PostgreSQL.
   [decisiones arquitectónicas](docs/database/05-decisiones-arquitectonicas.md).
 - Plan de trabajo, fases, endpoints y decisiones pendientes: [`spec/plan-backend.md`](spec/plan-backend.md).
 
-Estado: **Fase 6 (logística) terminada**, con D-4, D-5 y D-8 implementadas de forma provisional
-(ver [§9 del plan](spec/plan-backend.md)). Faltan la billetera (D-11) y el cobro (Fase 7). Existen:
+Estado: **Fase 7 (pagos) terminada con el simulador de la pasarela**; D-4, D-5, D-8, D-9, D-11 y
+D-12 a D-16 están implementadas de forma provisional (ver [§9 del plan](spec/plan-backend.md)). El
+adaptador de Wompi no está verificado contra el sandbox. Existen:
 
 - `GET /v1/health`, la autenticación (`/v1/auth/*`) y el perfil propio (`/v1/me`);
 - la invitación de proveedores (`/v1/admin/users/invitations`);
@@ -21,7 +22,9 @@ Estado: **Fase 6 (logística) terminada**, con D-4, D-5 y D-8 implementadas de f
 - el checkout (`/v1/checkouts`), los pedidos del cliente (`/v1/orders`) y los del restaurante
   (`/v1/restaurant/me/orders`);
 - la logística: asignación automática, la ruta del domiciliario con QR (`/v1/courier/me`), el
-  seguimiento en vivo y la administración de domiciliarios y empresas (`/v1/admin/*`).
+  seguimiento en vivo y la administración de domiciliarios y empresas (`/v1/admin/*`);
+- los pagos: cobro único por compra con Wompi (o el simulador), webhook, recaudo manual,
+  reembolsos y expiración (`/v1/webhooks/wompi`, `/v1/admin/checkouts`, `/v1/admin/refunds`).
 
 El resto de módulos llega en las fases siguientes.
 
@@ -294,6 +297,65 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
   `delivery.courier-unassigned` y `delivery.failed`. Hoy un oyente solo los registra en el log;
   las notificaciones son de la Fase 8.
 
+## Pagos
+
+| Endpoint                                                    | Rol                  | Qué hace                                                            |
+| ----------------------------------------------------------- | -------------------- | ------------------------------------------------------------------- |
+| `POST /v1/checkouts` y `GET /v1/checkouts/:id`              | CUSTOMER             | La compra trae `payment`: estado y `session` firmada para Wompi     |
+| `POST /v1/webhooks/wompi`                                   | Público (firma)      | Eventos `transaction.updated`: 200 si es válido, 401 si la firma no |
+| `GET /v1/admin/checkouts/pending-collection`                | SUPERADMIN           | Compras con el cobro sin aprobar (pendiente, rechazado, expirado)   |
+| `GET /v1/admin/checkouts/:id/payment`                       | SUPERADMIN           | El cobro de una compra, con el pagador                              |
+| `POST /v1/admin/checkouts/:id/collection` (`{ reference }`) | SUPERADMIN           | Recaudo corroborado en Wompi: aprueba toda la compra (inc. 46)      |
+| `GET /v1/admin/refunds?status=PENDING\|EXECUTED`            | SUPERADMIN           | Reembolsos de pedidos pagados que se rechazaron o cancelaron        |
+| `POST /v1/admin/refunds/:id/execution` (`{ reference }`)    | SUPERADMIN           | Registra un reembolso ya hecho: pagos del pedido a REFUNDED         |
+| `POST /v1/dev/payments/checkouts/:id/events` (`{ status }`) | CUSTOMER, SUPERADMIN | Solo con `PAYMENT_GATEWAY=fake`: simula el resultado del pago       |
+
+- **Un cobro por compra** (D-9 provisional): el checkout crea, por pedido, `order_payment` FOOD y
+  DELIVERY en PENDING y un solo `payment_transaction` CHARGE por la suma de los totales. Ningún
+  monto viene del cliente. La referencia que va a Wompi es el id del cobro (`payment.transactionId`).
+- **`payment.session`** (D-2): `publicKey`, `reference`, `amountInCents` (COP × 100), `currency`,
+  `integritySignature` y `webCheckoutUrl`. Sirve tanto al widget como al checkout web; solo sale
+  mientras el cobro está PENDING.
+- **Webhook:** verifica `signature.checksum` (y `X-Event-Checksum` si llega) con el secreto de
+  eventos y la frescura del `timestamp` (`PAYMENT_WEBHOOK_MAX_AGE`). El monto y la moneda deben
+  coincidir con el cobro. Duplicados y entregas simultáneas se aplican una vez. APPROVED es final;
+  un APPROVED tardío (tras un rechazo, una expiración o una cancelación) se acepta y, si el pedido
+  ya no sigue, deja un reembolso pendiente (D-13 provisional).
+- **Reembolsos** (D-14 provisional): no se llama a la API de la pasarela. El admin hace el
+  reembolso fuera del sistema y lo registra con su referencia. Un pedido cancelado o rechazado sin
+  pagar deja sus conceptos en REJECTED.
+- **Expiración** (D-12 provisional): cada minuto, los CHARGE PENDING más viejos que
+  `PAYMENT_PENDING_TTL` (1h) pasan a VOIDED (`expired: true`). No se tocan los pedidos ni el
+  inventario; el admin los ve en las compras por corroborar.
+- El restaurante y el domiciliario no ven nada del cobro. Los logs nunca incluyen el cuerpo del
+  webhook, los secretos, las llaves, `Idempotency-Key` ni `X-Event-Checksum`.
+- El adaptador de Wompi sigue la documentación pública, pero **no está verificado contra el
+  sandbox** todavía (no hay llaves de prueba).
+
+### Simular pagos en desarrollo
+
+Con `PAYMENT_GATEWAY=fake` (el valor por defecto fuera de producción) la API firma con llaves de
+prueba propias y no habla con Wompi. Después de un checkout, el cliente de la compra (o el admin)
+simula el resultado; el evento firmado entra por el mismo camino que el webhook real:
+
+```bash
+# Pago aprobado: todos los pedidos de la compra quedan con el pago APPROVED.
+curl -X POST http://localhost:3001/v1/dev/payments/checkouts/<checkoutId>/events \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"APPROVED"}'
+
+# Rechazado por la pasarela (también VOIDED o ERROR): el cobro queda DECLINED y los pedidos igual.
+curl -X POST http://localhost:3001/v1/dev/payments/checkouts/<checkoutId>/events \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"status":"DECLINED"}'
+```
+
+La respuesta es `{ "outcome": "APPLIED" | "DUPLICATE" | "IGNORED" | "REJECTED", "gatewayTransactionId" }`.
+Las pruebas firman sus propios eventos con `signFakeEvent` (`src/modules/payments/gateway/fake.gateway.ts`).
+Para usar Wompi de verdad: `PAYMENT_GATEWAY=wompi`, las cuatro llaves `WOMPI_*` y, en producción,
+`WOMPI_API_URL=https://production.wompi.co/v1`. En el dashboard de Wompi, la URL de eventos es
+`https://<host>/v1/webhooks/wompi`.
+
 ## Requisitos
 
 - Node.js 24 (mínimo 22.13) y npm 11.
@@ -323,7 +385,9 @@ los volúmenes.
 
 Cuentas de demostración (todas con la clave `Demo123!`): `cliente@corrientazo.demo`,
 `restaurante@corrientazo.demo`, `domiciliario@corrientazo.demo`, `admin@corrientazo.demo`, entre
-otras (ver [`demo-data.ts`](src/database/seeds/demo-data.ts)).
+otras (ver [`demo-data.ts`](src/database/seeds/demo-data.ts)). Camila (`cliente@`) tiene tres
+pedidos de demostración en Cocina de Doña María: entregado, en preparación y pendiente de pago
+(`seed-orders.ts`, solo con `npm run seed` o `SEED_DEMO_DATA=true`; las pruebas no los siembran).
 
 ## Desarrollo local (API fuera de Docker)
 
@@ -456,7 +520,7 @@ principal si el cliente ya eligió otra. Todavía no siembra pedidos de demostra
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics, payments)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 
@@ -467,6 +531,7 @@ principal si el cliente ya eligió otra. Todavía no siembra pedidos de demostra
 - Violaciones de integridad de PostgreSQL: `23505` → 409, `23514` → 422, `23503` y `23502` → 400.
   Solo se expone el nombre de la restricción, la tabla o la columna, nunca los valores.
 - Dinero en COP como `bigint` en TypeScript (`moneyTransformer`), nunca `number`.
-- Logs JSON por stdout con `X-Request-Id`; las cabeceras con credenciales se ocultan. Nunca se
+- Logs JSON por stdout con `X-Request-Id`; las cabeceras con credenciales, `Idempotency-Key` y
+  `X-Event-Checksum` se ocultan. Nunca se
   registran contraseñas, tokens ni enlaces con token (salvo el adaptador de correo de desarrollo).
 - Errores de validación: 400 `VALIDATION_ERROR` con `details: [{ field, messages }]` en español.

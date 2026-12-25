@@ -51,7 +51,8 @@ export async function seedDemoData(
     // Fase 4 (cuenta del cliente).
     const addresses = await seedAddresses(manager, cityIds)
     const carts = await seedCarts(manager)
-    // Fase 6 (logística). Sin pedidos de demostración: dependen de los pagos (Fase 7).
+    // Fase 6 (logística). Los pedidos de demostración (Fase 7) los siembra `seedDemoOrders`, solo
+    // desde `npm run seed`: las pruebas necesitan una base sin pedidos.
     const courierCompanies = await seedCourierCompanies(manager)
     const couriers = await seedCouriers(manager, cityIds)
     return {

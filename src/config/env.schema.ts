@@ -24,6 +24,13 @@ const PRODUCTION_ONLY_KEYS = [
   'WOMPI_INTEGRITY_SECRET',
 ] as const
 
+export const WOMPI_KEYS = [
+  'WOMPI_PUBLIC_KEY',
+  'WOMPI_PRIVATE_KEY',
+  'WOMPI_EVENTS_SECRET',
+  'WOMPI_INTEGRITY_SECRET',
+] as const
+
 /** Duración como `<n><s|m|h|d>` (p. ej. 15m, 30d); se entrega en milisegundos. */
 const UNIT_MS = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const
 export function parseDuration(value: string): number {
@@ -96,9 +103,39 @@ export const envSchema = z
     WOMPI_PRIVATE_KEY: optionalString,
     WOMPI_EVENTS_SECRET: optionalString,
     WOMPI_INTEGRITY_SECRET: optionalString,
+
+    /** Pasarela de pagos: `fake` (simulador, por defecto en desarrollo y pruebas) o `wompi`. */
+    PAYMENT_GATEWAY: z.enum(['fake', 'wompi']).default('fake'),
+    /** API de Wompi: sandbox por defecto; producción es https://production.wompi.co/v1. */
+    WOMPI_API_URL: z.url().default('https://sandbox.wompi.co/v1'),
+    /** Un cobro PENDING más viejo que esto se marca expirado (valor provisional, ver D-12). */
+    PAYMENT_PENDING_TTL: duration('1h'),
+    /**
+     * Antigüedad máxima del `timestamp` de un evento de la pasarela. Wompi reintenta hasta 24 h
+     * después, así que el valor por defecto lo cubre (ver D-15).
+     */
+    PAYMENT_WEBHOOK_MAX_AGE: duration('25h'),
   })
   .superRefine((env, ctx) => {
+    if (env.PAYMENT_GATEWAY === 'wompi') {
+      for (const key of WOMPI_KEYS) {
+        if (!env[key]) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'es obligatoria con PAYMENT_GATEWAY=wompi',
+          })
+        }
+      }
+    }
     if (env.NODE_ENV !== 'production') return
+    if (env.PAYMENT_GATEWAY === 'fake') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PAYMENT_GATEWAY'],
+        message: 'el simulador (fake) no se permite en producción',
+      })
+    }
     for (const key of PRODUCTION_ONLY_KEYS) {
       if (!env[key]) {
         ctx.addIssue({ code: 'custom', path: [key], message: 'es obligatoria en producción' })

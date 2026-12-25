@@ -190,7 +190,8 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
   3. [x] Descontar stock con `UPDATE … WHERE stock >= q` (en orden de id).
   4. [x] Crear `delivery` y asignar automáticamente: hecho en la Fase 6 con
      `OrderLifecycleHooks.ordersCreated` (`DeliveryLifecycleHooks`).
-  5. [ ] Crear `order_payment` e iniciar el cobro: **Fase 7** (mismo punto de extensión).
+  5. [x] Crear `order_payment` e iniciar el cobro: hecho en la Fase 7 con el mismo punto de
+     extensión (`PaymentLifecycleHooks`, compuesto con la logística en `CompositeOrderLifecycleHooks`).
   6. [x] Insertar `order_event` CREATED y vaciar el carrito.
   7. [x] Después del commit: emitir `OrderCreated` (`@nestjs/event-emitter`; hoy solo un oyente
      que deja constancia en el log, las notificaciones son de la Fase 8).
@@ -256,7 +257,7 @@ falla; pruebas de todas las transiciones permitidas y prohibidas por rol. **Cump
       `ix_courier_incident_courier` DESC (`LogisticsTriggers`). Sin datos de referencia (§14).
 - [x] Seeds: la empresa y los cuatro domiciliarios de `createSeed()`, con su posición como última
       conocida.
-- [ ] Pedidos de demostración en el seed: siguen pendientes (dependen de los pagos, Fase 7).
+- [x] Pedidos de demostración en el seed: hechos en la Fase 7 (`seedDemoOrders`, solo `npm run seed`).
 - [ ] Los pedidos creados antes de la Fase 6 no tienen `delivery` (el destino no se guardó en otra
       tabla): no se pueden asignar (409 `DELIVERY_MISSING`).
 
@@ -264,14 +265,52 @@ falla; pruebas de todas las transiciones permitidas y prohibidas por rol. **Cump
 simultáneo; dos checkouts simultáneos con un solo domiciliario; D-6, D-8 y D-4; aislamiento entre
 domiciliarios y tokens por rol. **Cumplida** (`test/logistics.e2e-spec.ts`).
 
-### Fase 7 · Pagos (L)
-- [ ] Puerto `PaymentGateway` (interfaz) + adaptador **Wompi** + adaptador **fake** para desarrollo y pruebas.
-- [ ] Cobro único por compra (`payment_transaction` CHARGE, `gateway = 'WOMPI'`) con firma de integridad → al aprobarse, `order_payment` = APPROVED en todos los pedidos de la compra.
-- [ ] `POST /webhooks/wompi` con verificación de la firma del evento e idempotencia por `gateway_reference`.
-- [ ] Corroboración manual mientras no haya webhook: `POST /admin/checkouts/:id/collection` (`{ reference }`, única) → registra `confirmed_by_user_id` y aprueba los pagos. **Por compra, no por pedido** (inconsistencia 46).
-- [ ] Reembolso por pedido rechazado o cancelado ya pagado (REFUND con `order_id`).
-- [ ] Tokenización de tarjetas de Wompi para la billetera (o eliminar la billetera; inconsistencia 53).
-- [ ] Tarea programada: expirar transacciones PENDING antiguas.
+### Fase 7 · Pagos (L) · **terminada** (con simulador; Wompi sin verificar contra el sandbox)
+- [x] Puerto `PaymentGateway` + adaptador **Wompi** (`WompiPaymentGateway`) + simulador **fake**
+      (`FakePaymentGateway`), elegidos con `PAYMENT_GATEWAY`; `fake` está prohibido en producción y
+      `wompi` exige las cuatro llaves al arrancar. Formatos tomados de docs.wompi.co; **no verificados
+      contra el sandbox** (no hay llaves de prueba).
+- [x] Cobro único por compra (D-9): `PaymentLifecycleHooks.ordersCreated` crea `order_payment` FOOD y
+      DELIVERY en PENDING por pedido y un `payment_transaction` CHARGE (`gateway = 'WOMPI'`) por la
+      suma de los totales calculados en el servidor. La respuesta del checkout (y `GET /checkouts/:id`)
+      trae `payment.session`: llave pública, referencia (id del cobro), monto en centavos, moneda y
+      firma de integridad, que sirven al widget y al checkout web (D-2).
+- [x] `POST /webhooks/wompi` (público): firma (`signature.checksum` y `X-Event-Checksum`) y frescura
+      (401 si fallan; 400 si el formato no es el esperado); monto y moneda deben coincidir con el cobro;
+      idempotente (cobro bloqueado + transición condicional: duplicados y concurrentes se aplican una
+      vez); transiciones inválidas (APPROVED → DECLINED) se ignoran y se registran; 200 a todo evento
+      válido. Los eventos de Wompi no traen id propio: la clave natural es (referencia, estado).
+- [x] Recaudo manual por compra (inconsistencia 46): `POST /admin/checkouts/:id/collection`
+      (`{ reference }`, única sin distinguir mayúsculas) → `confirmed_by_user_id`, `confirmed_at` y
+      aprueba los pagos de todos los pedidos; un webhook posterior es DUPLICATE. También
+      `GET /admin/checkouts/pending-collection` y `GET /admin/checkouts/:id/payment`.
+- [x] Reembolsos: un pedido rechazado o cancelado ya pagado deja un REFUND PENDING con `order_id`
+      (sin llamar a la API de la pasarela); `GET /admin/refunds?status=` y
+      `POST /admin/refunds/:id/execution` (`{ reference }`) lo registran como ejecutado y pasan los
+      pagos del pedido a REFUNDED. Sin pago, los conceptos pendientes pasan a REJECTED (D-14).
+- [x] Tarea programada (`@nestjs/schedule`, cada minuto): expira los CHARGE PENDING más viejos que
+      `PAYMENT_PENDING_TTL` (VOIDED + `EXPIRED_DETAIL`) con un `UPDATE` condicional, seguro con varias
+      instancias (D-12, D-13).
+- [x] Consultas: el cliente ve `payment` (`food`, `delivery`) en sus pedidos y el cobro en su compra;
+      restaurante y domiciliario no ven nada del cobro; el admin ve al pagador.
+- [x] Simulador en desarrollo: `POST /dev/payments/checkouts/:id/events` (`{ status }`; cliente de la
+      compra o SUPERADMIN; 404 con `PAYMENT_GATEWAY=wompi`) entra por el mismo camino que el webhook.
+- [x] Tablas `order_payment` y `payment_transaction` (migración generada `PaymentsSchema`; triggers
+      `updated_at` en `PaymentsTriggers`). Sin datos de referencia nuevos (WOMPI ya estaba sembrado).
+- [x] Logs: se ocultan `Idempotency-Key` y `X-Event-Checksum`; nunca se registran el cuerpo del
+      webhook, los secretos ni las llaves.
+- [x] Seeds: tres pedidos de demostración (entregado y pagado con recaudo manual, en preparación
+      pagado por webhook, pendiente de pago) con `seedDemoOrders`, solo desde `npm run seed`.
+- [ ] Tokenización de tarjetas para la billetera: **pendiente de D-11** (provisional: sin billetera;
+      no existe `saved_payment_method` ni `payment_transaction.saved_payment_method_id`).
+- [ ] Verificar el adaptador de Wompi contra el sandbox (firma de integridad, eventos, consulta de
+      transacciones) cuando haya llaves de prueba.
+- [ ] Reintento de pago de una compra rechazada o expirada desde el frontend (D-16).
+
+**Aceptación:** checkout → webhook APPROVED → todos los pedidos aprobados; duplicados y concurrentes
+una vez; firma inválida 401; monto o referencia distintos sin cambios; recaudo manual y webhook sin
+duplicar; referencia repetida 409; cancelación pagada → REFUND, no pagada → REJECTED; expiración;
+solo SUPERADMIN cobra. **Cumplida con el simulador** (`test/payments.e2e-spec.ts`).
 
 ### Fase 8 · Finanzas, reseñas, notificaciones y administración (L)
 - [ ] Finanzas: `GET /restaurant/me/finance` y `GET /courier/me/finance` (bruto, comisión y neto de los pedidos con `finances_posted_at`); `GET /admin/metrics`.
@@ -355,16 +394,21 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 | Id | Pregunta | Fase |
 |---|---|---|
 | D-1 | ¿Repositorio separado `corrientazo-api` o monorepo (pnpm workspaces) con el frontend? | 0 |
-| ~~D-2~~ | **Resuelta: Wompi** (el frontend ya lo usa). Queda por confirmar si se usa el widget o el checkout web, y si se tokenizan tarjetas | 7 |
+| ~~D-2~~ | **Resuelta: Wompi** (el frontend ya lo usa). Queda por confirmar si se usa el widget o el checkout web, y si se tokenizan tarjetas. **Implementado provisionalmente:** el backend solo prepara lo que necesitan los dos (referencia, monto en centavos, moneda, firma de integridad y llave pública en `payment.session`); no impone ninguno. Tokenización: ver D-11 | 7 |
 | ~~D-3~~ | **Resuelta provisionalmente: línea recta (haversine) detrás de un puerto** (`DistanceService`). La dirección guarda latitud y longitud que envía el frontend; sin geocodificación. Queda abierto pasar a distancias por ruta (Google Routes con clave de servidor u OSRM propio): solo cambia el adaptador | 4 |
 | D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? **Pendiente; implementado provisionalmente:** no se mueve nada automáticamente (sin reembolso, sin devolver inventario, sin `finances_posted_at`, sin tocar pagos). El caso queda pendiente de revisión (`delivery.failed_at` sin `failure_resolved_at`); el admin lo ve en `GET /admin/delivery-failures` y lo marca revisado con una nota (`POST …/resolve`, evento DELIVERY_FAILURE_RESOLVED). Quién asume el costo y el movimiento de dinero quedan para las Fases 7 y 8. Código: `CourierDeliveriesService.fail` y `DeliveryFailuresService` (`src/modules/logistics/`) | 6 |
 | D-5 | ¿El domiciliario puede rechazar una asignación? **Pendiente; implementado provisionalmente:** no puede (como el frontend, hallazgo 7). Si no puede hacer el pedido, reporta una novedad (`POST /courier/me/incidents`, lo desconecta) y el admin reasigna (`PUT /admin/orders/:id/courier`). Reportar la novedad no retira sus pedidos. Código: `CourierDeliveriesService.accept` | 6 |
 | ~~D-6~~ | **Resuelta: sí.** Al rechazar o cancelar se devuelve el stock una sola vez, se libera la entrega y se avisa al domiciliario asignado (lo que depende de domiciliarios llega en la Fase 6 por `OrderLifecycleHooks` y `order.status-changed`) | 5 |
 | ~~D-7~~ | **Resuelta por el frontend:** la comisión se calcula antes del descuento y el descuento de plataforma sale de ella | 5 |
 | ~~D-10~~ | **Resuelta: fecha de la compra** (en Bogotá), también en pedidos programados, para las promociones de Corrientazo y las del restaurante. La cotización muestra los mismos descuentos que aplica el checkout | 5 |
-| D-11 | ¿Se conserva la billetera de tarjetas si el checkout ya no la usa? | 7 |
+| D-11 | ¿Se conserva la billetera de tarjetas si el checkout ya no la usa? **Pendiente; implementado provisionalmente:** sin billetera ni tokenización. No existen `saved_payment_method`, `checkout.saved_payment_method_id` ni `payment_transaction.saved_payment_method_id` (divergencia documentada con schema.sql) | 7 |
 | D-8 | ¿El admin puede asignar un domiciliario no disponible o con novedad? **Pendiente; implementado provisionalmente:** no. `PUT /admin/orders/:id/courier` responde 409 `COURIER_UNAVAILABLE` (fuera de línea o cuenta suspendida), `COURIER_HAS_INCIDENT` o `COURIER_OTHER_CITY`. Conectar a un domiciliario con novedad también es 409 (`trg_courier_availability_guard` lo respalda). Código: `CourierAssignmentService` (`src/modules/logistics/admin/`) | 6 |
-| D-9 | ¿Se cobra el domicilio en el mismo cobro que la comida (`deliveryPaidWithFood`)? | 7 |
+| D-9 | ¿Se cobra el domicilio en el mismo cobro que la comida (`deliveryPaidWithFood`)? **Pendiente; implementado provisionalmente:** sí, un solo cobro por compra (comida + domicilio de todos sus pedidos), como el frontend (`deliveryPaidWithFood: true` en `createSeed()`, y `recordWompiCollection` aprueba los dos conceptos juntos). Código: `PaymentLedger.openForOrders` (`src/modules/payments/payment-ledger.service.ts`) | 7 |
+| D-12 | ¿Qué pasa con los pedidos y el inventario cuando un cobro expira o la pasarela lo rechaza? El frontend no lo define (no tiene expiración ni rechazo de pagos). **Pendiente; implementado provisionalmente:** solo se marca la transacción (expirada: VOIDED con `EXPIRED_DETAIL`; rechazada: DECLINED o ERROR). Los pedidos, el inventario y los `order_payment` no se tocan, y el admin los ve en `GET /admin/checkouts/pending-collection` (`expired: true`). El restaurante puede seguir confirmando (ver D-15). Tiempo: `PAYMENT_PENDING_TTL`, provisional **1h**. Código: `PaymentExpiryTask` (`src/modules/payments/payment-expiry.task.ts`) y `PaymentWebhookService` | 7 |
+| D-13 | ¿Qué se hace si el dinero llega después (un APPROVED tras un rechazo, una expiración o la cancelación del pedido)? **Pendiente; implementado provisionalmente:** el dinero manda: APPROVED gana sobre PENDING, DECLINED, ERROR y VOIDED (nunca al revés). Los pedidos ya rechazados o cancelados quedan APPROVED y con un REFUND pendiente. Lo mismo con el recaudo manual. Código: `chargeTransition` (`src/modules/payments/payment-state.ts`) y `PaymentLedger.approveCharge` | 7 |
+| D-14 | `order_payment` no tiene estado CANCELLED: ¿cómo queda el cobro de un pedido rechazado o cancelado antes de pagarse? ¿Quién ejecuta los reembolsos? **Pendiente; implementado provisionalmente:** los conceptos PENDING pasan a REJECTED (no se cobrarán), con quien rechazó o canceló en `status_changed_by_user_id` y un evento PAYMENT_STATUS_CHANGED. El CHARGE de la compra no se toca (puede cubrir otros pedidos vivos; si nadie paga, expira). Si ya se pagó: REFUND pendiente; el admin lo ejecuta fuera del sistema y lo registra (`POST /admin/refunds/:id/execution`); no se llama a la API de reembolsos. Código: `PaymentLedger.orderReleased` y `PaymentAdminService.executeRefund` | 7 |
+| D-15 | ¿El restaurante puede confirmar un pedido cuyo pago no está aprobado? ¿Qué antigüedad máxima se acepta en un evento de Wompi (reintenta hasta 24 h después y no está documentado si conserva el `timestamp` original)? **Pendiente; implementado provisionalmente:** el restaurante puede confirmar sin pago aprobado, como el frontend (no lo condiciona), y no ve el estado del cobro; `PAYMENT_WEBHOOK_MAX_AGE` = **25h**. Código: `OrderTransitionsService` (sin cambios) y `WompiFormatGateway.parseEvent` | 7 |
+| D-16 | ¿Cómo reintenta el cliente el pago de una compra rechazada o expirada? Wompi podría aceptar otro intento con la misma referencia. **Pendiente; implementado provisionalmente:** no hay reintento: `payment.session` solo sale mientras el cobro está PENDING; si después llega un APPROVED con la misma referencia, se acepta (D-13). Código: `CheckoutPaymentsService.forCheckout` | 7 |
 
 ## 10. Definición de terminado (por historia)
 

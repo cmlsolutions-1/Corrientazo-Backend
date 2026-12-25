@@ -16,6 +16,7 @@ const productionIntegrations = {
   WOMPI_PRIVATE_KEY: 'prv_test',
   WOMPI_EVENTS_SECRET: 'events',
   WOMPI_INTEGRITY_SECRET: 'integrity',
+  PAYMENT_GATEWAY: 'wompi',
 }
 
 describe('parseEnv', () => {
@@ -29,6 +30,10 @@ describe('parseEnv', () => {
     expect(env.AUTH_THROTTLE_LIMIT).toBe(5)
     expect(env.S3_FORCE_PATH_STYLE).toBe(true)
     expect(env.WOMPI_PRIVATE_KEY).toBeUndefined()
+    expect(env.PAYMENT_GATEWAY).toBe('fake')
+    expect(env.WOMPI_API_URL).toBe('https://sandbox.wompi.co/v1')
+    expect(env.PAYMENT_PENDING_TTL).toBe(60 * 60_000)
+    expect(env.PAYMENT_WEBHOOK_MAX_AGE).toBe(25 * 3_600_000)
   })
 
   it('acepta varios orígenes de CORS separados por coma', () => {
@@ -69,5 +74,28 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...base, ...productionIntegrations, NODE_ENV: 'production' }).NODE_ENV).toBe(
       'production',
     )
+  })
+
+  it('prohíbe el simulador de pagos en producción', () => {
+    expect(() =>
+      parseEnv({
+        ...base,
+        ...productionIntegrations,
+        PAYMENT_GATEWAY: 'fake',
+        NODE_ENV: 'production',
+      }),
+    ).toThrow(/PAYMENT_GATEWAY: el simulador \(fake\) no se permite en producción/)
+  })
+
+  it('exige las llaves de Wompi con PAYMENT_GATEWAY=wompi, también fuera de producción', () => {
+    expect(() => parseEnv({ ...base, PAYMENT_GATEWAY: 'wompi' })).toThrow(
+      /WOMPI_EVENTS_SECRET: es obligatoria con PAYMENT_GATEWAY=wompi/,
+    )
+    const { NODE_ENV: _ignored, ...keys } = { NODE_ENV: '', ...productionIntegrations }
+    expect(parseEnv({ ...base, ...keys }).PAYMENT_GATEWAY).toBe('wompi')
+  })
+
+  it('rechaza una pasarela desconocida', () => {
+    expect(() => parseEnv({ ...base, PAYMENT_GATEWAY: 'stripe' })).toThrow(/PAYMENT_GATEWAY/)
   })
 })

@@ -17,6 +17,7 @@ import {
 import { moneyTransformer } from '../../../database/transformers/money.transformer.js'
 import { PlatformPromotion } from '../../finance/entities/platform-promotion.entity.js'
 import { Delivery } from '../../logistics/entities/delivery.entity.js'
+import { OrderPayment } from '../../payments/entities/order-payment.entity.js'
 import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
 import { Checkout } from './checkout.entity.js'
 import { OrderItem } from './order-item.entity.js'
@@ -237,6 +238,10 @@ export class CustomerOrder {
   /** Entrega (logística). Los pedidos creados antes de la Fase 6 no la tienen. */
   @OneToOne(() => Delivery, (delivery) => delivery.order)
   delivery?: Relation<Delivery> | null
+
+  /** Estado de cobro por concepto (pagos). Los pedidos creados antes de la Fase 7 no lo tienen. */
+  @OneToMany(() => OrderPayment, (payment) => payment.order)
+  payments?: Array<Relation<OrderPayment>>
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date

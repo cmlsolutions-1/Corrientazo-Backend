@@ -39,6 +39,8 @@ export const OrderingErrors = {
       'No hay inventario suficiente para uno o más productos.',
       HttpStatus.CONFLICT,
     ),
+  checkoutNotFound: () =>
+    new DomainException('CHECKOUT_NOT_FOUND', 'Compra no encontrada.', HttpStatus.NOT_FOUND),
   orderNotFound: () =>
     new DomainException('ORDER_NOT_FOUND', 'Pedido no encontrado.', HttpStatus.NOT_FOUND),
   invalidTransition: (message: string) =>

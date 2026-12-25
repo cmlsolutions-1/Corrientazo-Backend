@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { IsIn, IsISO8601, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator'
+import { CheckoutPaymentDto } from '../../payments/dto/payment.dto.js'
 import { DELIVERY_MODES, type CheckoutDeliveryMode } from '../entities/checkout.entity.js'
 import { CustomerOrderSummaryDto } from './order.dto.js'
 
@@ -47,5 +48,11 @@ export class CheckoutResultDto {
   total: string
   @ApiProperty({ type: CustomerOrderSummaryDto, isArray: true, description: 'Uno por restaurante' })
   orders: CustomerOrderSummaryDto[]
+  @ApiProperty({
+    type: CheckoutPaymentDto,
+    nullable: true,
+    description: 'Cobro único de la compra (Wompi); null si el medio de pago no es de pasarela',
+  })
+  payment: CheckoutPaymentDto | null
   @ApiProperty({ format: 'date-time' }) createdAt: string
 }

@@ -3,6 +3,7 @@ import { DataSource } from 'typeorm'
 import { parseDatabaseEnv } from '../../config/env.schema.js'
 import { buildDataSourceOptions } from '../database.options.js'
 import { seedDemoData } from './seed-demo-data.js'
+import { seedDemoOrders } from './seed-orders.js'
 
 /** `npm run seed`: siembra los datos de demostración. Nunca se ejecuta en producción. */
 async function main(): Promise<void> {
@@ -18,7 +19,11 @@ async function main(): Promise<void> {
   const dataSource = await new DataSource(buildDataSourceOptions(env)).initialize()
   try {
     const summary = await seedDemoData(dataSource)
-    console.log(JSON.stringify({ msg: 'Datos de demostración sembrados', inserted: summary }))
+    // Los pedidos de demostración van aparte: las pruebas siembran sin pedidos.
+    const orders = await seedDemoOrders(dataSource)
+    console.log(
+      JSON.stringify({ msg: 'Datos de demostración sembrados', inserted: { ...summary, orders } }),
+    )
   } finally {
     await dataSource.destroy()
   }

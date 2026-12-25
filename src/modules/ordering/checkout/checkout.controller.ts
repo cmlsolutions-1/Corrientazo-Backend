@@ -1,4 +1,14 @@
-import { Body, Controller, Headers, HttpStatus, Post, Res } from '@nestjs/common'
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Res,
+} from '@nestjs/common'
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -20,6 +30,10 @@ import { CheckoutResultDto, CreateCheckoutDto } from '../dto/checkout.dto.js'
 import { OrderingErrors } from '../ordering.errors.js'
 import { CheckoutService } from './checkout.service.js'
 
+export const checkoutIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => OrderingErrors.checkoutNotFound(),
+})
+
 @ApiTags('cliente: checkout')
 @ApiBearerAuth()
 @ApiUnauthorizedResponse({ description: 'UNAUTHENTICATED' })
@@ -36,7 +50,8 @@ export class CheckoutController {
       'Revalida todo con las reglas de GET /cart/quote, recalcula precios, comisiones y ' +
       'descuentos de Corrientazo en el servidor, descuenta el inventario y vacía el carrito, ' +
       'en una sola transacción. Repetir la misma Idempotency-Key devuelve el mismo checkout ' +
-      '(200) sin crear nada. El cobro con Wompi llega en la Fase 7.',
+      '(200) sin crear nada. La respuesta trae el cobro único de la compra (payment.session: ' +
+      'los datos firmados para abrir el widget o el checkout web de Wompi).',
   })
   @ApiHeader({
     name: 'Idempotency-Key',
@@ -66,5 +81,20 @@ export class CheckoutController {
     const { checkout, replayed } = await this.checkouts.checkout(user.id, idempotencyKey, dto)
     res.status(replayed ? HttpStatus.OK : HttpStatus.CREATED)
     return checkout
+  }
+
+  @Get(':checkoutId')
+  @ApiOperation({
+    summary: 'Una compra propia con el estado de su cobro',
+    description:
+      'Para retomar el pago o consultar si ya se aprobó. La compra de otro cliente es 404.',
+  })
+  @ApiOkResponse({ type: CheckoutResultDto })
+  @ApiNotFoundResponse({ description: 'CHECKOUT_NOT_FOUND' })
+  findOne(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('checkoutId', checkoutIdPipe) checkoutId: string,
+  ): Promise<CheckoutResultDto> {
+    return this.checkouts.loadForCustomer(user.id, checkoutId)
   }
 }

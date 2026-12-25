@@ -1,4 +1,5 @@
 import { qrPayload } from '../../logistics/qr/order-qr.js'
+import type { OrderPaymentStatusDto } from '../../payments/dto/payment.dto.js'
 import type {
   CustomerOrderDeliveryDto,
   CustomerOrderDetailDto,
@@ -22,6 +23,7 @@ export const ORDER_RELATIONS = {
   deliveryPlatformPromotion: true,
   items: { options: true },
   delivery: { courier: { user: true } },
+  payments: true,
 } as const
 
 const itemCount = (order: CustomerOrder) =>
@@ -49,8 +51,16 @@ export function toCustomerOrderSummary(order: CustomerOrder): CustomerOrderSumma
     ),
     total: order.totalAmount.toString(),
     itemCount: itemCount(order),
+    payment: paymentOf(order),
     createdAt: order.createdAt.toISOString(),
   }
+}
+
+/** Solo para el cliente: el restaurante y el domiciliario no ven el estado del cobro. */
+function paymentOf(order: CustomerOrder): OrderPaymentStatusDto | null {
+  const food = order.payments?.find((payment) => payment.concept === 'FOOD')
+  const delivery = order.payments?.find((payment) => payment.concept === 'DELIVERY')
+  return food && delivery ? { food: food.status, delivery: delivery.status } : null
 }
 
 export function toCustomerOrderDetail(
@@ -94,7 +104,8 @@ export function toRestaurantOrderDetail(
   return {
     ...toRestaurantOrderSummary(order, customerName),
     items: toItems(order),
-    history: toHistory(events),
+    // El cobro es del cliente y de Corrientazo: el restaurante no ve sus cambios (D-15).
+    history: toHistory(events.filter((event) => event.eventType !== 'PAYMENT_STATUS_CHANGED')),
     delivery: toRestaurantDelivery(order),
   }
 }

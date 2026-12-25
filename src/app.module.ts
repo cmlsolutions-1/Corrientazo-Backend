@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { APP_FILTER, APP_PIPE } from '@nestjs/core'
 import { EventEmitterModule } from '@nestjs/event-emitter'
+import { ScheduleModule } from '@nestjs/schedule'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { LoggerModule } from 'nestjs-pino'
 import { API_PREFIX } from './app.setup.js'
@@ -47,6 +48,8 @@ import { TerritoryModule } from './modules/territory/territory.module.js'
     }),
     // Eventos de dominio (se emiten después del commit).
     EventEmitterModule.forRoot(),
+    // Tareas programadas (expiración de cobros pendientes).
+    ScheduleModule.forRoot(),
     HealthModule,
     IdentityModule,
     TerritoryModule,

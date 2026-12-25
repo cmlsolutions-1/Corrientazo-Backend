@@ -14,6 +14,7 @@ import {
   ASSIGNMENT_STATUSES,
   type AssignmentStatus,
 } from '../../logistics/entities/delivery.entity.js'
+import { OrderPaymentStatusDto } from '../../payments/dto/payment.dto.js'
 import { ORDER_STATUSES, type OrderStatus } from '../entities/customer-order.entity.js'
 import { ORDER_EVENT_TYPES, type OrderEventType } from '../entities/order-event.entity.js'
 
@@ -70,6 +71,12 @@ export class CustomerOrderSummaryDto {
   @ApiProperty({ type: String, isArray: true }) platformPromotionNames: string[]
   @ApiProperty({ example: '33600' }) total: string
   @ApiProperty({ description: 'Unidades del pedido' }) itemCount: number
+  @ApiProperty({
+    type: OrderPaymentStatusDto,
+    nullable: true,
+    description: 'Estado de cobro por concepto; null en pedidos anteriores a los pagos',
+  })
+  payment: OrderPaymentStatusDto | null
   @ApiProperty({ format: 'date-time' }) createdAt: string
 }
 
