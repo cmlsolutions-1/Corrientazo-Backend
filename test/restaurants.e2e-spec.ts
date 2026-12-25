@@ -19,6 +19,7 @@ const PUBLIC_KEYS = [
   'minNoticeMinutes',
   'name',
   'publicSector',
+  'rating',
   'slug',
 ]
 
@@ -163,6 +164,8 @@ describe('Territorio, restaurantes y horarios (e2e)', () => {
         city: { name: 'Armenia', department: 'Quindío' },
         minNoticeMinutes: 35,
         maxScheduleDays: 7,
+        // Sin reseñas todavía: el frontend muestra "Nuevo".
+        rating: { foodRatingAvg: null, deliveryRatingAvg: null, reviewCount: 0 },
       })
     })
 

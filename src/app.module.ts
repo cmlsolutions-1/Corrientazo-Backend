@@ -8,6 +8,7 @@ import { LoggerModule } from 'nestjs-pino'
 import { API_PREFIX } from './app.setup.js'
 import { AllExceptionsFilter } from './common/errors/all-exceptions.filter.js'
 import { buildLoggerOptions } from './common/logging/logger.options.js'
+import { RateLimitModule } from './common/rate-limit/rate-limit.module.js'
 import { createValidationPipe } from './common/validation/validation.pipe.js'
 import { type Env, parseEnv } from './config/env.schema.js'
 import { buildDataSourceOptions } from './database/database.options.js'
@@ -16,8 +17,10 @@ import { CatalogModule } from './modules/catalog/catalog.module.js'
 import { CustomerAccountModule } from './modules/customer-account/customer-account.module.js'
 import { HealthModule } from './modules/health/health.module.js'
 import { IdentityModule } from './modules/identity/identity.module.js'
+import { NotificationsModule } from './modules/notifications/notifications.module.js'
 import { OrderingModule } from './modules/ordering/ordering.module.js'
 import { RestaurantsModule } from './modules/restaurants/restaurants.module.js'
+import { ReviewsModule } from './modules/reviews/reviews.module.js'
 import { TerritoryModule } from './modules/territory/territory.module.js'
 
 @Module({
@@ -51,6 +54,8 @@ import { TerritoryModule } from './modules/territory/territory.module.js'
     EventEmitterModule.forRoot(),
     // Tareas programadas (expiración de cobros pendientes).
     ScheduleModule.forRoot(),
+    // Límites de peticiones (login, checkout, QR, reseñas, webhook).
+    RateLimitModule,
     HealthModule,
     IdentityModule,
     TerritoryModule,
@@ -59,6 +64,8 @@ import { TerritoryModule } from './modules/territory/territory.module.js'
     CustomerAccountModule,
     OrderingModule,
     AdminModule,
+    ReviewsModule,
+    NotificationsModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

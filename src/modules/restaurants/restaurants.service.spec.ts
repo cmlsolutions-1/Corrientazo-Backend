@@ -2,6 +2,8 @@ import { HttpException } from '@nestjs/common'
 import type { DataSource, Repository } from 'typeorm'
 import { AvailabilityService } from './availability/availability.service.js'
 import type { Restaurant } from './entities/restaurant.entity.js'
+import { NO_RATING } from './dto/rating.dto.js'
+import type { RestaurantRatingsRepository } from './restaurant-ratings.repository.js'
 import type { RestaurantServicesRepository } from './restaurant-services.repository.js'
 import { RestaurantsService } from './restaurants.service.js'
 
@@ -48,11 +50,16 @@ function setup(found: Restaurant | null = restaurant) {
     findAll: vi.fn().mockResolvedValue([]),
     replace: vi.fn().mockResolvedValue(undefined),
   } as unknown as RestaurantServicesRepository
+  const ratings = {
+    forRestaurant: vi.fn().mockResolvedValue(NO_RATING),
+    forRestaurants: vi.fn().mockResolvedValue(new Map()),
+  } as unknown as RestaurantRatingsRepository
   return {
     service: new RestaurantsService(
       repo as unknown as Repository<Restaurant>,
       dataSource,
       services,
+      ratings,
     ),
     repo,
     dataSource,

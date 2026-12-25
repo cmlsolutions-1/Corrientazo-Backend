@@ -101,6 +101,69 @@ async function insertOrder(manager: EntityManager, order: DemoOrder): Promise<vo
   await insertDelivery(manager, order, orderId, createdAt)
   await insertPayments(manager, order, orderId, checkoutId, adminId, createdAt)
   await insertHistory(manager, order, orderId, customerId, adminId)
+  await insertReview(manager, order, orderId)
+  await insertNotifications(manager, order, orderId, customerId)
+}
+
+/**
+ * La reseña de Camila de `createSeed()` (rv3: pedido entregado de Cocina de Doña María, con la
+ * respuesta del restaurante). Sin fotos, como en el frontend.
+ */
+async function insertReview(manager: EntityManager, order: DemoOrder, orderId: string) {
+  if (order.state !== 'DELIVERED') return
+  await manager.query(
+    `INSERT INTO review (order_id, food_rating, delivery_rating, comment, recommendations,
+       restaurant_response, responded_at, created_at)
+     VALUES ($1, 5, 4, $2, $3, $4, now() - interval '20 hours', now() - interval '24 hours')
+     ON CONFLICT (order_id) DO NOTHING`,
+    [
+      orderId,
+      'La bandeja estaba completa y todo se sentía fresco. Volvería a pedir.',
+      'El chicharrón y los frijoles',
+      'Gracias por confiar en nuestra cocina, Camila.',
+    ],
+  )
+}
+
+/**
+ * Avisos coherentes con cada pedido, con los mismos textos que crean los listeners: al cliente
+ * (entregado, ya leído; en preparación, sin leer), al restaurante (pedido nuevo) y al domiciliario
+ * (asignación automática). Se insertan junto con su pedido, así que el seed sigue idempotente.
+ */
+async function insertNotifications(
+  manager: EntityManager,
+  order: DemoOrder,
+  orderId: string,
+  customerId: string,
+) {
+  const [{ order_number: number }] = await manager.query<Array<{ order_number: string }>>(
+    'SELECT order_number FROM customer_order WHERE id = $1',
+    [orderId],
+  )
+  const owner = demoId('u-rest1')
+  const courier = demoId('u-courier1')
+  const notifications: Array<[string, string, boolean]> = [
+    [
+      owner,
+      `Nuevo pedido ${number}; domiciliario asignado: Juan David.`,
+      order.state !== 'PENDING',
+    ],
+    [courier, `Te asignamos automáticamente el pedido ${number}.`, order.state === 'DELIVERED'],
+  ]
+  if (order.state === 'DELIVERED') {
+    notifications.push([customerId, `${number} fue entregado. Ya puedes reseñarlo.`, true])
+  }
+  if (order.state === 'PREPARING') {
+    notifications.push([customerId, `${number}: En preparación`, false])
+  }
+  for (const [userId, message, read] of notifications) {
+    await manager.query(
+      `INSERT INTO notification (user_id, order_id, message, read_at, created_at)
+       VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END,
+         (SELECT created_at FROM customer_order WHERE id = $2))`,
+      [userId, orderId, message, read],
+    )
+  }
 }
 
 /**

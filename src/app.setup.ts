@@ -17,6 +17,8 @@ export function configureApp<T extends NestExpressApplication>(app: T): T {
 
   app.useLogger(app.get(Logger))
   app.disable('x-powered-by')
+  // Detrás de un proxy, la IP real del cliente (rate limiting y sesiones) sale de X-Forwarded-For.
+  app.set('trust proxy', config.get('TRUST_PROXY', { infer: true }))
   app.setGlobalPrefix(API_PREFIX)
   app.enableCors({
     origin: config.get('CORS_ORIGINS', { infer: true }),

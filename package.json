@@ -31,6 +31,8 @@
     "migration:check": "npm run build && npm run typeorm -- migration:generate --check src/database/migrations/DriftCheck"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1197.0",
+    "@aws-sdk/s3-request-presigner": "^3.1197.0",
     "@nestjs/common": "^12.7.6",
     "@nestjs/config": "^12.1.2",
     "@nestjs/core": "^12.7.6",

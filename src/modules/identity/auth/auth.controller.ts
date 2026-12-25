@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req, UseGuards } from '@nestjs/common'
+import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/common'
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -11,11 +11,10 @@ import {
   ApiOperation,
   ApiServiceUnavailableResponse,
   ApiTags,
-  ApiTooManyRequestsResponse,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
-import { ThrottlerGuard } from '@nestjs/throttler'
 import type { Request } from 'express'
+import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator.js'
 import {
   type AuthenticatedUser,
   CurrentUser,
@@ -63,14 +62,13 @@ export class AuthController {
   }
 
   @Public()
-  @UseGuards(ThrottlerGuard)
+  @RateLimit('auth')
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Inicio de sesión con correo y contraseña' })
   @ApiOkResponse({ type: SessionResponseDto })
   @ApiUnauthorizedResponse({ description: 'INVALID_CREDENTIALS' })
   @ApiForbiddenResponse({ description: 'ACCOUNT_INACTIVE' })
-  @ApiTooManyRequestsResponse({ description: 'Demasiados intentos desde la misma IP' })
   login(@Body() dto: LoginDto, @Req() req: Request): Promise<SessionResponseDto> {
     return this.auth.login(dto, clientContext(req))
   }
@@ -117,12 +115,11 @@ export class AuthController {
   }
 
   @Public()
-  @UseGuards(ThrottlerGuard)
+  @RateLimit('auth')
   @Post('password/forgot')
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Solicita un enlace de recuperación (no revela si el correo existe)' })
   @ApiAcceptedResponse({ type: MessageResponseDto })
-  @ApiTooManyRequestsResponse({ description: 'Demasiados intentos desde la misma IP' })
   async forgotPassword(@Body() dto: ForgotPasswordDto): Promise<MessageResponseDto> {
     await this.passwordReset.requestReset(dto.email)
     return { message: FORGOT_PASSWORD_MESSAGE }

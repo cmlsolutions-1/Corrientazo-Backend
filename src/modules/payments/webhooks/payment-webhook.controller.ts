@@ -7,6 +7,7 @@ import {
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
+import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator.js'
 import { Public } from '../../../common/auth/auth.decorators.js'
 import { WebhookAckDto } from '../dto/payment.dto.js'
 import { PaymentWebhookService } from './payment-webhook.service.js'
@@ -17,6 +18,7 @@ import { PaymentWebhookService } from './payment-webhook.service.js'
 export class PaymentWebhookController {
   constructor(private readonly webhooks: PaymentWebhookService) {}
 
+  @RateLimit('sensitive')
   @Post('wompi')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

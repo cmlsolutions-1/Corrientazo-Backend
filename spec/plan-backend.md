@@ -140,12 +140,12 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
       (equivalente a `serviceAvailability`), con pruebas de bordes (cambio de día, fin de franja inclusivo).
 - [x] `GET /restaurants/:id/availability` (para "Disponible ahora / Fuera de horario").
 - [x] Tablas `city`, `restaurant`, `restaurant_service`, `service_schedule` (migración generada) y triggers `updated_at`; seeds de restaurantes (con dueños de r3 a r6), servicios y franjas. (Las ciudades pasaron en la Fase 3 a la migración de datos `ReferenceCities`.)
-- [ ] Calificación del catálogo (`v_restaurant_rating`): depende de las reseñas (Fase 8).
+- [x] Calificación del catálogo (`v_restaurant_rating`): `rating` en el listado, el detalle y `/restaurant/me` (Fase 8).
 
 ### Fase 3 · Catálogo y oferta (L)
 - [x] Público: `GET /products?cityId=&mealService=&type=&q=&limit=&offset=` (solo restaurantes y productos
       activos y no agotados), `GET /products/:id` (con alérgenos, ingredientes y promoción vigente).
-- [ ] Reseñas en el detalle del producto: dependen de las reseñas (Fase 8).
+- [x] Reseñas en el detalle del producto (Fase 8): `rating` en `GET /products/:id` y la lista en `GET /products/:id/reviews`.
 - [x] Restaurante: CRUD de productos (`meal_service` + `product_type`, decisión 2), agotar u ocultar, inventario, ingredientes y alérgenos.
       Sin `DELETE` (ADR-19): se oculta.
 - [x] Promociones: ligada a producto (máximo una) e independiente; pausar o activar; vigencia.
@@ -156,7 +156,8 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
       `menu_option_group`, `custom_menu_option` (migración generada), triggers `updated_at` y migraciones
       de datos `ReferenceCities` y `ReferenceMenuOptionGroups`; seeds de productos, promociones y opciones.
 - [ ] Opciones del menú al gusto visibles para el cliente (constructor del carrito): con el carrito (Fase 4).
-- [ ] Subida de imágenes a S3: Fase 8 (hoy `imageUrl` recibe una URL).
+- [ ] Subida de imágenes de productos a S3: pendiente (hoy `imageUrl` recibe una URL). El puerto
+      `ObjectStorage` de la Fase 8 (fotos de reseñas) ya sirve para hacerlo.
 
 ### Fase 4 · Cuenta del cliente y carrito (M)
 - [x] Direcciones (`/me/addresses`): CRUD con ciudad del catálogo, una principal (cambio atómico),
@@ -194,7 +195,7 @@ Cada fase termina con sus pruebas, la documentación Swagger al día y una demo.
      extensión (`PaymentLifecycleHooks`, compuesto con la logística en `CompositeOrderLifecycleHooks`).
   6. [x] Insertar `order_event` CREATED y vaciar el carrito.
   7. [x] Después del commit: emitir `OrderCreated` (`@nestjs/event-emitter`; hoy solo un oyente
-     que deja constancia en el log, las notificaciones son de la Fase 8).
+     que deja constancia en el log; las notificaciones llegaron en la Fase 8).
 - [x] `OrderStateMachine` (`order-state-machine.ts`, tabla de `allowedTransition`) con bloqueo
       optimista (`version`) y eventos `STATUS_CHANGED`.
 - [x] Cliente: `GET /orders`, `GET /orders/:id` (con historia; el QR de entrega es de la Fase 6),
@@ -251,7 +252,7 @@ falla; pruebas de todas las transiciones permitidas y prohibidas por rol. **Cump
       y `POST /admin/delivery-failures/:orderId/resolve` (nota + DELIVERY_FAILURE_RESOLVED).
 - [x] Eventos de dominio después del commit (`delivery.courier-assigned`,
       `delivery.courier-unassigned`, `delivery.failed`) con un oyente que solo deja constancia en
-      el log; las notificaciones son de la Fase 8.
+      el log; las notificaciones llegaron en la Fase 8 (`NotificationsListener`).
 - [x] Tablas `courier_company`, `courier`, `courier_incident` y `delivery` (migración generada
       `LogisticsSchema`); triggers de disponibilidad, de novedad y `updated_at`, y
       `ix_courier_incident_courier` DESC (`LogisticsTriggers`). Sin datos de referencia (§14).
@@ -312,7 +313,7 @@ una vez; firma inválida 401; monto o referencia distintos sin cambios; recaudo 
 duplicar; referencia repetida 409; cancelación pagada → REFUND, no pagada → REJECTED; expiración;
 solo SUPERADMIN cobra. **Cumplida con el simulador** (`test/payments.e2e-spec.ts`).
 
-### Fase 8 · Finanzas, reseñas, notificaciones y administración (L) · **parte A terminada** (D-17 a D-22 provisionales, ver §9)
+### Fase 8 · Finanzas, reseñas, notificaciones y administración (L) · **terminada** (D-17 a D-27 provisionales, ver §9)
 
 **Parte A: finanzas, configuración, proveedores, promociones, liquidaciones y administración.**
 - [x] Finanzas del proveedor: `GET /restaurant/me/finance` y `GET /courier/me/finance` (`FinancePanel`):
@@ -350,12 +351,49 @@ solo SUPERADMIN cobra. **Cumplida con el simulador** (`test/payments.e2e-spec.ts
       con finanzas consolidadas y entrega corroborada, listo para liquidar, como `demoPayableOrder` (sin
       liquidaciones: el frontend no siembra ninguna).
 
-**Parte B (pendiente).**
-- [ ] Reseñas: `POST /orders/:id/review` (solo DELIVERED del propio cliente; subida firmada de hasta 3 fotos), `GET /restaurants/:id/reviews`, `GET /products/:id/reviews`, respuesta y reporte del restaurante, cola de moderación del admin.
+**Parte B: reseñas, notificaciones y endurecimiento acotado.**
+- [x] Reseñas (`ReviewsService`, `review-rules.ts` puro): `POST /orders/:id/review` (solo DELIVERED del
+      propio cliente; otro cliente 404, no entregado 409; una por pedido con `uq_review_order`, 409 también
+      con dos envíos simultáneos), `GET /orders/:id/review`, `GET /restaurants/:id/reviews` y
+      `GET /products/:id/reviews` (públicas, paginadas, solo visibles, autor abreviado, D-24).
+- [x] Fotos (hasta 3): subida directa a S3/MinIO con URL firmada (`POST /reviews/photo-uploads`: tipo y
+      tamaño exactos firmados; clave `reviews/<usuario>/<uuid>.<ext>`). Al crear la reseña se verifica
+      con HEAD que el objeto exista, sea del cliente, tenga el tipo firmado, pese ≤ 8 MB y no esté en otra
+      reseña (422 `INVALID_REVIEW_PHOTO`). Lectura con URL firmadas de vida corta. Puerto
+      `ObjectStorage` con el adaptador `S3ObjectStorage` (`@aws-sdk/client-s3` y
+      `s3-request-presigner`); la API crea el bucket al arrancar (`S3_CREATE_BUCKET`), lo que cierra el
+      pendiente de la Fase 0.
+- [x] Restaurante: `GET /restaurant/me/reviews`, respuesta única y reporte (y retirarlo), solo de sus
+      pedidos (otro restaurante 404). Admin: cola `GET /admin/reviews?status=REPORTED|HIDDEN|ALL`,
+      `POST …/hide` y `POST …/restore` (D-25). Cada cambio es un `UPDATE … WHERE <estado esperado>`.
+- [x] Calificación: `v_restaurant_rating` (solo visibles) en el catálogo, el detalle del restaurante y
+      `/restaurant/me`; la del producto, de los pedidos que lo incluyen (hallazgo 22).
+- [x] Notificaciones (`NotificationsListener`, después del commit; un fallo se registra en el log y no
+      revierte nada): pedido nuevo → restaurante; cambios de estado → cliente (y el restaurante si otro
+      cancela, hallazgo 8); asignación y liberación → domiciliario (D-6); NO_RECIBIDO → cliente,
+      restaurante y superadmins; pago aprobado o no aprobado → cliente (evento nuevo
+      `payment.checkout-not-approved`); liquidación pagada → proveedor (evento nuevo
+      `finance.payout-paid`). Textos del frontend donde existen (D-26). `GET /notifications` (paginado,
+      `unreadCount`), `GET /notifications/unread-count`, `POST /notifications/:id/read` (idempotente) y
+      `POST /notifications/read-all`. Sin push, correo ni websockets (ADR: fuera de alcance).
+- [x] Rate limiting por IP y por usuario (`RateLimitModule`, `@RateLimit('sensitive')`): checkout, QR de
+      recogida y entrega, crear reseña, URL de subida y webhook (solo IP). Límites configurables
+      (`SENSITIVE_THROTTLE_*`). `TRUST_PROXY` para la IP real detrás de un proxy.
+- [x] Tablas `review`, `review_photo` y `notification` (migración generada `ReviewsNotificationsSchema`);
+      `trg_review_updated_at`, `ix_notification_user` DESC y `v_restaurant_rating` en
+      `ReviewsNotificationsTriggers`.
+- [x] Seeds: la reseña de Camila de `createSeed()` (rv3, con respuesta) en el pedido entregado y avisos
+      coherentes de los tres pedidos de demostración (solo `npm run seed`).
 - [ ] Casos NO_RECIBIDO: `GET /admin/delivery-failures` y `POST …/resolve` ya existen (Fase 6, solo
       registran la revisión); falta lo que decida D-4 sobre el dinero.
-- [ ] Notificaciones: listeners de eventos de dominio, `GET /notifications`, `POST /notifications/:id/read`, `POST /notifications/read-all`, contador de no leídas.
-- [ ] Endurecimiento opcional: RLS en PostgreSQL, `pg_trgm` + `unaccent` para la búsqueda, rate limiting por IP y usuario.
+- [ ] No se hizo (decidido): **RLS** en PostgreSQL. La autorización por propiedad vive en los servicios
+      y está probada; RLS exigiría fijar el usuario por transacción (`SET LOCAL`) en cada consulta. Queda
+      como opción futura. **`pg_trgm` + `unaccent`**: la búsqueda ya ignora mayúsculas y tildes
+      (`translate(lower(…))`, Fase 3); `pg_trgm` solo aportaría un índice para `LIKE '%…%'`, que con
+      el volumen actual no hace falta. Se agrega cuando la búsqueda lo pida.
+- [ ] Pendientes: limpiar las fotos subidas que nunca se usaron y las de reseñas ocultas (regla de
+      ciclo de vida del bucket, D-27); contadores del rate limiting compartidos (Redis) si hay varias
+      réplicas; subida de imágenes de productos.
 
 ### Fase 9 · Integración con el frontend (M)
 - [ ] Cliente HTTP tipado (generado desde OpenAPI) en el frontend.
@@ -445,6 +483,11 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 | D-20 | ¿Qué pasa con los pedidos en curso al suspender un domiciliario, un restaurante o su cuenta? **Pendiente; implementado provisionalmente:** nada automático: la suspensión corta el acceso (y el restaurante deja de recibir pedidos), pero las entregas asignadas y los pedidos abiertos siguen como están; el admin reasigna (`PUT /admin/orders/:id/courier`) o gestiona. Código: `UsersService.setActive` y `AdminRestaurantsService.update` | 8 |
 | D-21 | ¿Se pueden borrar tramos de la tarifa? **Pendiente; implementado provisionalmente:** sí (como el frontend, que reemplaza la lista; ningún pedido los referencia: copian la tarifa), salvo el último de la tabla general (409 `LAST_FEE_TIER`). Código: `FinanceConfigService.deleteTier` (`src/modules/finance/admin/finance-config.service.ts`) | 8 |
 | D-22 | ¿Quién ve los eventos de liquidación en la historia del pedido? El frontend los muestra a todos. **Pendiente; implementado provisionalmente:** PAYOUT_AUTHORIZED y PAYOUT_PAID (montos y referencias de Wompi) solo los ve el admin; DELIVERY_REVIEWED sí aparece al cliente y al restaurante. Código: `ADMIN_ONLY_EVENTS` (`src/modules/ordering/orders/order.mapper.ts`) | 8 |
+| D-23 | ¿Hay un plazo para reseñar un pedido entregado? ¿Se puede editar o borrar una reseña? El frontend no pone plazo ni deja editar. **Pendiente; implementado provisionalmente:** sin plazo; una reseña por pedido que no se edita ni se borra (la respuesta del restaurante tampoco). Código: `reviewBlock` (`src/modules/reviews/review-rules.ts`) y `ReviewsService.create` | 8 |
+| D-24 | ¿Qué dato del cliente se muestra en las reseñas públicas? El frontend muestra el nombre completo. **Pendiente; implementado provisionalmente:** en público, nombre e inicial del apellido ("Camila R."); el restaurante (en su panel) y el admin ven el nombre completo y el número de pedido. Código: `publicReviewerName` (`src/modules/reviews/review-rules.ts`) y `ReviewPresenter` | 8 |
+| D-25 | ¿Cómo es el ciclo de reporte y moderación? El frontend solo marca `reported` y nadie modera. **Pendiente; implementado provisionalmente:** el restaurante reporta (o retira el reporte) mientras el admin no lo haya revisado; el admin oculta (sale del público y de la calificación) o mantiene visible (`restore`, que también vuelve a mostrar una oculta); las dos fijan `moderated_*`. Ya moderada, no se vuelve a reportar (409 `REVIEW_ALREADY_MODERATED`). El admin puede ocultar sin reporte previo. El restaurante puede responder una oculta; el cliente ve la suya con `hidden: true`. No se avisa a nadie de la moderación. Código: `ReviewModerationService` (`src/modules/reviews/review-moderation.service.ts`) | 8 |
+| D-26 | ¿Qué avisos llegan a quién y con qué texto, donde el frontend no los tiene? **Pendiente; implementado provisionalmente:** nadie recibe aviso de lo que hizo él mismo; si otro cancela, también el restaurante ("COR-x: Cancelado"); liberación del domiciliario: "Ya no tienes asignado el pedido COR-x."; pago: "COR-x: pago aprobado." / "COR-x: el pago no fue aprobado." (DECLINED, VOIDED o ERROR de la pasarela; la expiración no avisa); liquidación: "COR-x: Corrientazo registró el pago de tu liquidación." (sin monto ni referencia). NO_RECIBIDO solo por `delivery.failed` (sin duplicar el cambio de estado). Sin avisos de reseñas, respuestas ni moderación, y sin política de retención. Código: `NotificationMessages` y `statusChangeRecipients` (`src/modules/notifications/notification-messages.ts`) y `NotificationsListener` | 8 |
+| D-27 | ¿Qué se hace con las fotos subidas que no terminan en una reseña, y con las de reseñas ocultas? ¿Se valida el contenido? El frontend reducía la foto a 1200 px en JPEG. **Pendiente; implementado provisionalmente:** no se borran (sin regla de ciclo de vida); solo se valida el tipo y el tamaño firmados (HEAD), sin revisar el contenido ni redimensionar; el bucket es privado y las fotos se leen solo con URL firmadas (10 min). Código: `ReviewsService.verifyPhotos` (`src/modules/reviews/reviews.service.ts`) y `S3ObjectStorage` (`src/common/storage/s3-object-storage.ts`) | 8 |
 
 ## 10. Definición de terminado (por historia)
 

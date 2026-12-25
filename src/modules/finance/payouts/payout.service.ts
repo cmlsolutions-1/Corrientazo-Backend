@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource } from '@nestjs/typeorm'
 import { type DataSource, type EntityManager, In, IsNull } from 'typeorm'
 import type { Page } from '../../../common/pagination/page.dto.js'
@@ -17,6 +18,7 @@ import type {
 } from '../dto/payout.dto.js'
 import { PayoutAccount } from '../entities/payout-account.entity.js'
 import { type BeneficiaryType, ProviderPayout } from '../entities/provider-payout.entity.js'
+import { FINANCE_EVENTS, PayoutPaidEvent } from '../events/finance-events.js'
 import { FinanceErrors } from '../finance.errors.js'
 import { type PayoutBlock, type PayoutFacts, payoutReadiness } from './payout-rules.js'
 
@@ -93,7 +95,10 @@ function factsFor(context: OrderContext, type: BeneficiaryType): PayoutFacts {
  */
 @Injectable()
 export class PayoutService {
-  constructor(@InjectDataSource() private readonly dataSource: DataSource) {}
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly events: EventEmitter2,
+  ) {}
 
   /** Pedidos entregados con el estado de liquidación de cada proveedor, del más reciente. */
   async list(query: PayoutsQueryDto): Promise<Page<OrderSettlementDto>> {
@@ -237,6 +242,7 @@ export class PayoutService {
       }
       throw error
     }
+    this.events.emit(FINANCE_EVENTS.payoutPaid, new PayoutPaidEvent(orderId, type))
     return this.detail(orderId)
   }
 

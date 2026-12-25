@@ -1,4 +1,4 @@
-/** Eventos de dominio de logística (se emiten después del commit). Notificaciones: Fase 8. */
+/** Eventos de dominio de logística (se emiten después del commit). Los escucha NotificationsListener. */
 export const DELIVERY_EVENTS = {
   courierAssigned: 'delivery.courier-assigned',
   courierUnassigned: 'delivery.courier-unassigned',

@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { APP_GUARD } from '@nestjs/core'
 import { JwtModule } from '@nestjs/jwt'
-import { ThrottlerModule } from '@nestjs/throttler'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { JwtAuthGuard } from '../../common/auth/jwt-auth.guard.js'
 import { RolesGuard } from '../../common/auth/roles.guard.js'
@@ -32,20 +31,6 @@ import { UsersService } from './users/users.service.js'
       inject: [ConfigService],
       useFactory: (config: ConfigService<Env, true>) => ({
         secret: config.get('JWT_ACCESS_SECRET', { infer: true }),
-      }),
-    }),
-    // Límite por IP para login y forgot (se aplica con @UseGuards(ThrottlerGuard)).
-    ThrottlerModule.forRootAsync({
-      inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>) => ({
-        throttlers: [
-          {
-            name: 'auth',
-            ttl: config.get('AUTH_THROTTLE_TTL', { infer: true }),
-            limit: config.get('AUTH_THROTTLE_LIMIT', { infer: true }),
-          },
-        ],
-        errorMessage: 'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
       }),
     }),
     MailModule,

@@ -26,6 +26,7 @@ import {
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger'
+import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator.js'
 import { type AuthenticatedUser, CurrentUser, Roles } from '../../../common/auth/auth.decorators.js'
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import {
@@ -164,6 +165,7 @@ export class CourierController {
     return this.deliveries.navigationStarted(user.id, orderId, dto.provider)
   }
 
+  @RateLimit('sensitive')
   @Post('deliveries/:orderId/pickup')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -184,6 +186,7 @@ export class CourierController {
     return this.deliveries.pickup(user.id, orderId, dto.qr)
   }
 
+  @RateLimit('sensitive')
   @Post('deliveries/:orderId/complete')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Entregar con el QR del cliente (ON_THE_WAY → DELIVERED)' })

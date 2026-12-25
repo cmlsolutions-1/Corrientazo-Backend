@@ -6,6 +6,7 @@ import type { DataSource } from 'typeorm'
 import type { DeferredEvent } from '../../ordering/order-lifecycle.hooks.js'
 import type { WebhookOutcome } from '../dto/payment.dto.js'
 import { PaymentTransaction } from '../entities/payment-transaction.entity.js'
+import { CheckoutPaymentNotApprovedEvent, PAYMENT_EVENTS } from '../events/payment-events.js'
 import {
   type GatewayTransaction,
   GatewayEventError,
@@ -120,6 +121,13 @@ export class PaymentWebhookService {
       )
       if (status === 'APPROVED') {
         deferred = await this.ledger.approveCharge(manager, charge, null, 'WEBHOOK')
+      } else if (status !== 'PENDING') {
+        deferred = [
+          {
+            name: PAYMENT_EVENTS.checkoutNotApproved,
+            payload: new CheckoutPaymentNotApprovedEvent(charge.checkoutId, charge.id, status),
+          },
+        ]
       }
       this.logger.log({
         msg: 'Cobro actualizado por la pasarela',

@@ -190,7 +190,7 @@ describe('Catálogo y oferta (e2e)', () => {
         restaurant: { slug: 'cocina-dona-maria', active: true, city: { name: 'Armenia' } },
       })
       expect(Object.keys(response.body as object).sort()).toEqual(
-        [...SUMMARY_KEYS, 'allergens', 'ingredients', 'soldOut'].sort(),
+        [...SUMMARY_KEYS, 'allergens', 'ingredients', 'rating', 'soldOut'].sort(),
       )
     })
 

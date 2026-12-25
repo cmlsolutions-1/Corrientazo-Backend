@@ -4,6 +4,7 @@ import { Client } from 'pg'
 import { DataSource } from 'typeorm'
 import { inject } from 'vitest'
 import { buildDataSourceOptions } from '../../src/database/database.options.js'
+import { MINIO_TEST_PASSWORD, MINIO_TEST_USER } from './minio-credentials.js'
 
 // Vite resuelve los globs al compilar la prueba: cualquier migración o entidad nueva entra sola.
 const migrationModules = import.meta.glob<Record<string, unknown>>(
@@ -73,11 +74,14 @@ export function testEnv(databaseUrl: string, overrides: Record<string, string> =
     LOG_LEVEL: 'warn',
     DATABASE_URL: databaseUrl,
     JWT_ACCESS_SECRET: 'test-only-access-secret-0123456789abcdef',
-    S3_ENDPOINT: 'http://localhost:9000',
-    S3_BUCKET: 'corrientazo-test',
-    S3_ACCESS_KEY_ID: 'test',
-    S3_SECRET_ACCESS_KEY: 'test',
+    // MinIO real (global-setup); un bucket por archivo, creado al arrancar la app.
+    S3_ENDPOINT: inject('minioUrl'),
+    S3_BUCKET: `test-${randomUUID().slice(0, 8)}`,
+    S3_ACCESS_KEY_ID: MINIO_TEST_USER,
+    S3_SECRET_ACCESS_KEY: MINIO_TEST_PASSWORD,
     AUTH_THROTTLE_LIMIT: '1000',
+    SENSITIVE_THROTTLE_IP_LIMIT: '1000',
+    SENSITIVE_THROTTLE_USER_LIMIT: '1000',
     ...overrides,
   }
 }

@@ -7,7 +7,7 @@ export const ORDER_EVENTS = {
   statusChanged: 'order.status-changed',
 } as const
 
-/** Un pedido nuevo de un checkout. Lo escuchan notificaciones (Fase 8) y logística (Fase 6). */
+/** Un pedido nuevo de un checkout. Lo escuchan notificaciones y logística. */
 export class OrderCreatedEvent {
   constructor(
     readonly orderId: string,

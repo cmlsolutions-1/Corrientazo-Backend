@@ -1,6 +1,12 @@
 import { HttpStatus, Injectable } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { type DataSource, type EntityManager, In, type Repository } from 'typeorm'
+import {
+  type RatingRow,
+  type RatingSummaryDto,
+  toRatingSummary,
+} from '../../restaurants/dto/rating.dto.js'
+import { reviewIncludesProduct } from './product-reviews.sql.js'
 import { DomainException } from '../../../common/errors/domain.exception.js'
 import type { Page } from '../../../common/pagination/page.dto.js'
 import { RestaurantOwnershipService } from '../../restaurants/restaurant-ownership.service.js'
@@ -119,8 +125,22 @@ export class ProductsService {
       { ...(product as CatalogProduct), linkedPromotion: promotion },
       details.ingredients,
       details.allergens,
+      await this.ratingOf(product.id),
       at,
     )
+  }
+
+  /** Calificación del producto: reseñas visibles de los pedidos que lo incluyen. */
+  private async ratingOf(productId: string): Promise<RatingSummaryDto> {
+    const [row] = await this.dataSource.query<RatingRow[]>(
+      `SELECT round(avg(r.food_rating), 1) AS food_rating_avg,
+              round(avg(r.delivery_rating), 1) AS delivery_rating_avg,
+              count(*) AS review_count
+       FROM review r
+       WHERE NOT r.hidden AND ${reviewIncludesProduct('$1')}`,
+      [productId],
+    )
+    return toRatingSummary(row)
   }
 
   // ---- Restaurante autenticado ----

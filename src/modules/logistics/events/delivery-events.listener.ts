@@ -9,7 +9,7 @@ import {
 
 /**
  * Oyente mínimo: deja constancia en el log (solo identificadores, nunca tokens ni posiciones).
- * Las notificaciones (`notification`) son de la Fase 8.
+ * Los avisos persistentes los crea `NotificationsListener` (módulo notifications).
  */
 @Injectable()
 export class DeliveryEventsLogListener {

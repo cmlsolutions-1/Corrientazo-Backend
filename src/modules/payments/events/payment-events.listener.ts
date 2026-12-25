@@ -8,7 +8,7 @@ import {
 
 /**
  * Oyente mínimo: deja constancia en el log (solo identificadores, nunca referencias, montos del
- * pagador ni datos de la pasarela). Las notificaciones son de la Fase 8.
+ * pagador ni datos de la pasarela). Los avisos los crea `NotificationsListener`.
  */
 @Injectable()
 export class PaymentEventsLogListener {

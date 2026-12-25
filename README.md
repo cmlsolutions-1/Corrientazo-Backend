@@ -72,7 +72,9 @@ El resto de módulos llega en las fases siguientes.
   (400 `INVALID_SCHEDULE`).
 - La disponibilidad replica `serviceAvailability` del frontend: se evalúa al minuto y la franja
   incluye su hora final (un almuerzo de 11:00 a 16:30 está disponible a las 16:30).
-- En esta fase los restaurantes vienen del seed; el alta por el admin es de la Fase 8 (RN-31).
+- El alta de restaurantes la hace el admin (`POST /v1/admin/restaurants`, RN-31).
+- `rating` es la calificación de las reseñas visibles (`v_restaurant_rating`); sin reseñas,
+  `reviewCount: 0` y promedios `null` (el frontend muestra "Nuevo").
 
 ## Catálogo y oferta
 
@@ -91,7 +93,8 @@ El resto de módulos llega en las fases siguientes.
 - `q` busca sin tildes ni mayúsculas en nombre, descripción, ingredientes y nombre del
   restaurante.
 - El detalle de un producto oculto es 404. Uno agotado sale con `soldOut: true` y uno de un
-  restaurante suspendido, con `restaurant.active: false`. Las reseñas llegan en la Fase 8.
+  restaurante suspendido, con `restaurant.active: false`. El detalle trae `rating` (reseñas de los
+  pedidos que incluyen el producto) y las reseñas, paginadas, salen de `GET /v1/products/:id/reviews`.
 - Precio: `currentPrice` es el de la promoción ligada si está activa y vigente hoy en Bogotá;
   si no, el precio base. `PricingService.currentUnitPrice()` lo calcula para el carrito y el
   checkout. Los montos viajan como texto (`"18000"`) y se reciben como enteros JSON.
@@ -106,7 +109,8 @@ El resto de módulos llega en las fases siguientes.
 - `ingredients` y `allergens`, si se envían, reemplazan la lista completa. Los alérgenos son un
   catálogo global por nombre: uno nuevo se agrega y uno existente se reutiliza sin distinguir
   mayúsculas.
-- `imageUrl` recibe una URL http(s). La subida de archivos (S3) es de la Fase 8.
+- `imageUrl` recibe una URL http(s). La subida a S3 existe solo para las fotos de las reseñas; la
+  de imágenes de productos sigue pendiente.
 - `stock` es un valor absoluto, editado bajo bloqueo de fila. El checkout lo descuenta y el
   rechazo o la cancelación lo devuelven.
 
@@ -294,8 +298,8 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
   abierta o de otra ciudad (409 `COURIER_UNAVAILABLE`, `COURIER_HAS_INCIDENT`,
   `COURIER_OTHER_CITY`). Tampoco puede conectarlo con una novedad abierta.
 - Eventos de dominio después del commit: `delivery.courier-assigned`,
-  `delivery.courier-unassigned` y `delivery.failed`. Hoy un oyente solo los registra en el log;
-  las notificaciones son de la Fase 8.
+  `delivery.courier-unassigned` y `delivery.failed`. Un oyente los registra en el log y
+  `NotificationsListener` crea los avisos (ver «Reseñas y notificaciones»).
 
 ## Pagos
 
@@ -391,6 +395,64 @@ Para usar Wompi de verdad: `PAYMENT_GATEWAY=wompi`, las cuatro llaves `WOMPI_*` 
 - Los eventos PAYOUT_AUTHORIZED y PAYOUT_PAID solo los ve el admin (D-22).
 - Demostración: r1 y d1 tienen cuenta vinculada y el pedido entregado (COR-1050) queda corroborado,
   listo para autorizar, como `demoPayableOrder` del frontend.
+
+## Reseñas y notificaciones
+
+| Endpoint                                                          | Rol        | Qué hace                                                                          |
+| ----------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------- |
+| `POST /v1/reviews/photo-uploads`                                  | CUSTOMER   | URL firmada para subir una foto directo a S3/MinIO (`{ contentType, sizeBytes }`) |
+| `POST /v1/orders/:id/review`                                      | CUSTOMER   | Reseña de un pedido DELIVERED propio, con hasta tres `photoKeys`                  |
+| `GET /v1/orders/:id/review`                                       | CUSTOMER   | La reseña propia del pedido (404 si no hay)                                       |
+| `GET /v1/restaurants/:id/reviews`, `GET /v1/products/:id/reviews` | Público    | Reseñas visibles, de la más reciente, paginadas                                   |
+| `GET /v1/restaurant/me/reviews`                                   | RESTAURANT | Reseñas propias (también las ocultas), con el cliente y el pedido                 |
+| `POST /v1/restaurant/me/reviews/:id/response`                     | RESTAURANT | Respuesta pública (una sola)                                                      |
+| `POST` y `DELETE /v1/restaurant/me/reviews/:id/report`            | RESTAURANT | Reportar para moderación o retirar el reporte                                     |
+| `GET /v1/admin/reviews?status=REPORTED\|HIDDEN\|ALL`              | SUPERADMIN | Cola de moderación (reportadas sin revisar, la más antigua primero)               |
+| `POST /v1/admin/reviews/:id/hide`, `POST …/restore`               | SUPERADMIN | Ocultar, o volver a mostrar / descartar el reporte                                |
+| `GET /v1/notifications?unread=`, `GET …/unread-count`             | Todos      | Avisos propios, paginados, con el contador de no leídas                           |
+| `POST /v1/notifications/:id/read`, `POST …/read-all`              | Todos      | Marcar una (idempotente) o todas como leídas                                      |
+
+- **Reseñar:** solo el cliente del pedido y solo DELIVERED (otro cliente o inexistente: 404;
+  no entregado: 409 `ORDER_NOT_REVIEWABLE`). Una por pedido (`uq_review_order`: 409
+  `REVIEW_ALREADY_EXISTS`, también con dos envíos simultáneos). Calificaciones de comida y entrega
+  de 1 a 5, comentario obligatorio y `recommendations` opcional. Sin plazo y sin edición (D-23).
+- **Fotos:** el navegador pide la URL (JPG, PNG o WebP, máximo 8 MB), sube con `PUT` y los
+  `headers` devueltos (tipo y tamaño exactos van firmados; vence en `S3_UPLOAD_URL_TTL`), y envía
+  la `key` en `photoKeys`. Al crear la reseña se verifica que cada objeto exista, esté bajo el
+  prefijo del cliente (`reviews/<usuario>/`), tenga el tipo firmado y no esté en otra reseña; si no,
+  422 `INVALID_REVIEW_PHOTO` con el motivo por foto. Las lecturas devuelven URL firmadas de vida
+  corta (`S3_DOWNLOAD_URL_TTL`). Si el almacenamiento no responde: 503 `STORAGE_UNAVAILABLE`.
+- **Público:** sin datos del cliente salvo `reviewerName` ("Camila R.", D-24). La calificación
+  (`rating: { foodRatingAvg, deliveryRatingAvg, reviewCount }`) sale de `v_restaurant_rating` en el
+  catálogo, el detalle del restaurante y `/restaurant/me`; la del producto, de las reseñas de los
+  pedidos que lo incluyen (directo o por su promoción; la reseña es del pedido, hallazgo 22).
+- **Moderación (D-25):** reportar deja la reseña en la cola; el admin la oculta (sale del público y
+  de la calificación) o la mantiene visible (`restore`). Ya moderada, el restaurante no la vuelve a
+  reportar. El cliente ve la suya con `hidden: true`.
+- **Notificaciones (D-26):** se crean después del commit a partir de los eventos de dominio. Pedido
+  nuevo → restaurante; cambios de estado → cliente (y el restaurante si otro cancela); asignación y
+  liberación → domiciliario; NO_RECIBIDO → cliente, restaurante y superadmins; pago aprobado o no
+  aprobado → cliente; liquidación pagada → proveedor. Nadie recibe aviso de lo que hizo él mismo. Si
+  guardar el aviso falla, se registra en el log y el pedido no se revierte. Sin push, correo ni
+  websockets: el frontend consulta `/notifications`.
+- **Rate limiting:** checkout, QR de recogida y entrega, crear reseña, URL de subida y webhook
+  tienen un límite por IP (`SENSITIVE_THROTTLE_IP_LIMIT`, 120/min) y, con sesión, por usuario
+  (`SENSITIVE_THROTTLE_USER_LIMIT`, 30/min): 429 `TOO_MANY_REQUESTS`. Los contadores viven en
+  memoria (una instancia). Detrás de un proxy, configura `TRUST_PROXY` (número de proxies o lista
+  de subredes) para que cuente la IP real.
+
+### Ver las fotos en MinIO
+
+La API crea el bucket (`S3_BUCKET`, por defecto `corrientazo-reviews`) al arrancar si no existe
+(`S3_CREATE_BUCKET=true`; en producción, `false` y el bucket ya creado). Para verlo:
+
+1. Abre la consola en http://localhost:9001 e inicia sesión con `S3_ACCESS_KEY_ID` y
+   `S3_SECRET_ACCESS_KEY` (en docker-compose, los valores por defecto de `docker-compose.yml`).
+2. Entra a **Object Browser → corrientazo-reviews → reviews/<id del cliente>/**.
+
+En docker-compose la API habla con `http://minio:9000`, pero firma las URL del navegador con
+`S3_PUBLIC_ENDPOINT` (`http://localhost:9000`). El bucket es privado: las fotos solo se leen con
+las URL firmadas que devuelven las reseñas.
 
 ## Requisitos
 
@@ -556,7 +618,7 @@ principal si el cliente ya eligió otra. Todavía no siembra pedidos de demostra
 │   │   ├── migrations/     # Migraciones versionadas
 │   │   ├── seeds/          # Datos de demostración (equivalentes a createSeed() del frontend)
 │   │   └── transformers/   # numeric(12,0) ↔ bigint para el dinero en COP
-│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics, payments, admin)
+│   └── modules/            # Un módulo por contexto de dominio (hoy: health, identity, territory, restaurants, catalog, customer-account, finance, ordering, logistics, payments, admin, reviews, notifications)
 └── test/                   # Pruebas e2e (Testcontainers)
 ```
 

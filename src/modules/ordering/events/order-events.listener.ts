@@ -4,7 +4,7 @@ import { ORDER_EVENTS, OrderCreatedEvent, OrderStatusChangedEvent } from './orde
 
 /**
  * Oyente mínimo: deja constancia en el log (solo identificadores y estados, sin datos personales).
- * Las notificaciones al restaurante, al cliente y al domiciliario son de la Fase 8.
+ * Los avisos persistentes los crea `NotificationsListener` (módulo notifications).
  */
 @Injectable()
 export class OrderEventsLogListener {

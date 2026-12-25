@@ -2,6 +2,7 @@
 export const PAYMENT_EVENTS = {
   checkoutApproved: 'payment.checkout-approved',
   refundRequested: 'payment.refund-requested',
+  checkoutNotApproved: 'payment.checkout-not-approved',
 } as const
 
 export type PaymentSource = 'WEBHOOK' | 'MANUAL'
@@ -11,6 +12,15 @@ export class CheckoutPaymentApprovedEvent {
     readonly checkoutId: string,
     readonly transactionId: string,
     readonly source: PaymentSource,
+  ) {}
+}
+
+/** La pasarela rechazó, anuló o falló el cobro de la compra (aviso al cliente). */
+export class CheckoutPaymentNotApprovedEvent {
+  constructor(
+    readonly checkoutId: string,
+    readonly transactionId: string,
+    readonly status: 'DECLINED' | 'VOIDED' | 'ERROR',
   ) {}
 }
 

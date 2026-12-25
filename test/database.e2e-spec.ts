@@ -21,7 +21,7 @@ import {
   type TestDatabase,
 } from './support/test-database.js'
 
-/** Tablas creadas hasta la Fase 7 (pagos). Crece fase a fase. */
+/** Tablas creadas hasta la Fase 8 (reseñas y notificaciones). Crece fase a fase. */
 const EXPECTED_TABLES = [
   'allergen',
   'app_user',
@@ -41,6 +41,7 @@ const EXPECTED_TABLES = [
   'delivery',
   'delivery_fee_tier',
   'menu_option_group',
+  'notification',
   'order_event',
   'order_item',
   'order_item_option',
@@ -57,6 +58,8 @@ const EXPECTED_TABLES = [
   'provider_payout',
   'restaurant',
   'restaurant_service',
+  'review',
+  'review_photo',
   'service_schedule',
   'user_identity',
 ]
@@ -87,6 +90,7 @@ const UPDATED_AT_TABLES = [
   'provider_payout',
   'restaurant',
   'restaurant_service',
+  'review',
   'service_schedule',
 ]
 
@@ -385,6 +389,21 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         'ck_provider_payout_paid',
         'ck_provider_payout_dates',
         'provider_payout_payout_account_id_fkey',
+        'uq_review_order',
+        'ck_review_food_rating',
+        'ck_review_delivery_rating',
+        'ck_review_comment',
+        'ck_review_response',
+        'ck_review_moderation',
+        'review_order_id_fkey',
+        'review_moderated_by_user_id_fkey',
+        'uq_review_photo_order',
+        'ck_review_photo_order',
+        'ck_review_photo_type',
+        'ck_review_photo_size',
+        'review_photo_review_id_fkey',
+        'notification_user_id_fkey',
+        'notification_order_id_fkey',
       ]),
     )
   })
@@ -990,6 +1009,114 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     })
   })
 
+  describe('reseñas y notificaciones (schema.sql §10 a §12)', () => {
+    const q = <T = unknown>(sql: string, params: unknown[] = []) =>
+      database.dataSource.query<T>(sql, params)
+    const rejects = (sql: string, constraint: string, params: unknown[] = []) =>
+      expect(q(sql, params)).rejects.toMatchObject({ driverError: { constraint } })
+    const admin = `(SELECT id FROM app_user WHERE email = 'admin@corrientazo.demo')`
+    let orderId: string
+    let restaurantId: string
+
+    beforeAll(async () => {
+      const [{ id: checkoutId }] = await q<Array<{ id: string }>>(
+        `INSERT INTO checkout (user_id, payment_method_code, delivery_mode, idempotency_key)
+         SELECT id, 'WOMPI', 'ASAP', gen_random_uuid() FROM app_user
+         WHERE email = 'laura@corrientazo.demo' RETURNING id`,
+      )
+      ;[{ id: orderId, restaurant_id: restaurantId }] = await q<
+        Array<{ id: string; restaurant_id: string }>
+      >(
+        `INSERT INTO customer_order (checkout_id, customer_id, restaurant_id, prep_estimate_minutes,
+           food_subtotal, delivery_fee, food_commission_pct, delivery_commission_pct)
+         SELECT $1, c.user_id, r.id, 30, 12000, 3000, 15, 10
+         FROM checkout c, restaurant r WHERE c.id = $1 AND r.slug = 'fogon-abuela'
+         RETURNING id, restaurant_id`,
+        [checkoutId],
+      )
+    })
+
+    it('review: calificaciones 1-5, comentario, respuesta y moderación completas, una por pedido', async () => {
+      const insert = (food: number, delivery: number, comment: string, extra = '', values = '') =>
+        `INSERT INTO review (order_id, food_rating, delivery_rating, comment${extra})
+         VALUES ('${orderId}', ${food}, ${delivery}, '${comment}'${values}) RETURNING id`
+      await rejects(insert(0, 5, 'x'), 'ck_review_food_rating')
+      await rejects(insert(5, 6, 'x'), 'ck_review_delivery_rating')
+      await rejects(insert(5, 5, '   '), 'ck_review_comment')
+      await rejects(insert(5, 5, 'x', ', restaurant_response', ", 'Gracias'"), 'ck_review_response')
+      await rejects(insert(5, 5, 'x', ', moderated_at', ', now()'), 'ck_review_moderation')
+      const [{ id }] = await q<Array<{ id: string }>>(insert(4, 5, 'Rico'))
+      await rejects(insert(5, 5, 'Otra'), 'uq_review_order')
+
+      await rejects(
+        `INSERT INTO review_photo (review_id, sort_order, storage_key, content_type, size_bytes)
+         VALUES ($1, 4, 'k', 'image/png', 10)`,
+        'ck_review_photo_order',
+        [id],
+      )
+      await rejects(
+        `INSERT INTO review_photo (review_id, sort_order, storage_key, content_type, size_bytes)
+         VALUES ($1, 1, 'k', 'image/gif', 10)`,
+        'ck_review_photo_type',
+        [id],
+      )
+      await rejects(
+        `INSERT INTO review_photo (review_id, sort_order, storage_key, content_type, size_bytes)
+         VALUES ($1, 1, 'k', 'image/png', 8388609)`,
+        'ck_review_photo_size',
+        [id],
+      )
+      const photo = `INSERT INTO review_photo (review_id, sort_order, storage_key, content_type,
+        size_bytes) VALUES ($1, 1, 'k', 'image/png', 8388608)`
+      await q(photo, [id])
+      await rejects(photo, 'uq_review_photo_order', [id])
+
+      // La vista solo cuenta las visibles.
+      const rating = async () =>
+        (
+          await q<Array<{ food: string; delivery: string; n: string }>>(
+            `SELECT food_rating_avg AS food, delivery_rating_avg AS delivery, review_count AS n
+             FROM v_restaurant_rating WHERE restaurant_id = $1`,
+            [restaurantId],
+          )
+        )[0]
+      expect(await rating()).toEqual({ food: '4.0', delivery: '5.0', n: '1' })
+      await q(
+        `UPDATE review SET hidden = true, moderated_at = now(), moderated_by_user_id = ${admin}
+         WHERE id = $1`,
+        [id],
+      )
+      expect(await rating()).toBeUndefined()
+
+      // Borrar la reseña borra sus fotos (ON DELETE CASCADE).
+      await q('DELETE FROM review WHERE id = $1', [id])
+      const [{ n }] = await q<Array<{ n: string }>>(
+        'SELECT count(*) AS n FROM review_photo WHERE review_id = $1',
+        [id],
+      )
+      expect(Number(n)).toBe(0)
+    })
+
+    it('notification: índices de schema.sql (created_at DESC y no leídas) y FK al pedido', async () => {
+      const indexes = await q<Array<{ indexname: string; indexdef: string }>>(
+        `SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'notification'
+           AND indexname LIKE 'ix_%' ORDER BY indexname`,
+      )
+      expect(
+        indexes.map((row) => [row.indexname, row.indexdef.replace(/.* USING btree /, '')]),
+      ).toEqual([
+        ['ix_notification_order', '(order_id) WHERE (order_id IS NOT NULL)'],
+        ['ix_notification_unread', '(user_id) WHERE (read_at IS NULL)'],
+        ['ix_notification_user', '(user_id, created_at DESC)'],
+      ])
+      await rejects(
+        `INSERT INTO notification (user_id, order_id, message)
+         SELECT id, gen_random_uuid(), 'x' FROM app_user WHERE email = 'laura@corrientazo.demo'`,
+        'notification_order_id_fkey',
+      )
+    })
+  })
+
   it('la FK compuesta por rol impide quitarle el rol RESTAURANT al dueño (ADR-16)', async () => {
     await expect(
       database.dataSource.query(
@@ -1028,6 +1155,16 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const { dataSource } = database
     expect(await seedDemoOrders(dataSource)).toBe(3)
     expect(await seedDemoOrders(dataSource)).toBe(0)
+    // La reseña de createSeed() (rv3) en el pedido entregado y avisos coherentes, sin duplicar.
+    const [reputation] = await dataSource.query<Array<{ reviews: number; notifications: number }>>(
+      `SELECT (SELECT count(*)::int FROM review WHERE order_id = $1) AS reviews,
+         (SELECT count(*)::int FROM notification WHERE order_id = ANY($2::uuid[])) AS notifications`,
+      [
+        demoId('o-delivered'),
+        ['o-delivered', 'o-preparing', 'o-pending-payment'].map((key) => demoId(key)),
+      ],
+    )
+    expect(reputation).toEqual({ reviews: 1, notifications: 8 })
     const rows = await dataSource.query<
       Array<{ status: string; charge: string; total: string; payments: string[] }>
     >(
@@ -1103,6 +1240,14 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(2) // ReviewsNotificationsTriggers, ReviewsNotificationsSchema
+    expect(
+      await count(
+        dataSource,
+        `SELECT count(*) AS n FROM pg_class
+         WHERE relname IN ('review', 'review_photo', 'notification', 'v_restaurant_rating')`,
+      ),
+    ).toBe(0)
     await undo(2) // FinanceTriggers, FinanceSchema
     expect(
       await count(
@@ -1138,7 +1283,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 17)
+    await undo(projectMigrations.length - 19)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

@@ -15,6 +15,7 @@ import {
   Min,
   ValidateIf,
 } from 'class-validator'
+import { RatingSummaryDto } from '../../restaurants/dto/rating.dto.js'
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import {
   MEAL_SERVICES,
@@ -62,9 +63,16 @@ export class ProductSummaryDto {
   @ApiProperty({ type: RestaurantRefDto }) restaurant: RestaurantRefDto
 }
 
-/** Detalle público. Las reseñas llegan en la Fase 8. */
+/** Detalle público. Las reseñas, paginadas, en `GET /products/:id/reviews`. */
 export class ProductDetailDto extends ProductSummaryDto {
   @ApiProperty({ description: 'true = "Agotado"' }) soldOut: boolean
+  @ApiProperty({
+    type: RatingSummaryDto,
+    description:
+      'De las reseñas visibles de pedidos con este producto. Sin reseñas, el frontend muestra la ' +
+      'del restaurante',
+  })
+  rating: RatingSummaryDto
   @ApiProperty({ type: String, isArray: true, description: 'Qué incluye, en orden' })
   ingredients: string[]
   @ApiProperty({ type: String, isArray: true }) allergens: string[]

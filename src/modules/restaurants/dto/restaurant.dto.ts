@@ -4,6 +4,7 @@ import { IsInt, IsOptional, IsUUID, Max, Min, ValidateIf } from 'class-validator
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import { CityDto } from '../../territory/dto/city.dto.js'
 import type { Restaurant } from '../entities/restaurant.entity.js'
+import { RatingSummaryDto } from './rating.dto.js'
 
 const SMALLINT_MAX = 32767
 
@@ -24,9 +25,12 @@ export class PublicRestaurantDto {
   @ApiProperty({ description: 'Anticipación mínima para programar (minutos)' })
   minNoticeMinutes: number
   @ApiProperty({ description: 'Días máximos para programar' }) maxScheduleDays: number
+  @ApiProperty({ type: RatingSummaryDto, description: 'De las reseñas visibles' })
+  rating: RatingSummaryDto
 
   static from(
     restaurant: Restaurant & { city: NonNullable<Restaurant['city']> },
+    rating: RatingSummaryDto,
   ): PublicRestaurantDto {
     return {
       id: restaurant.id,
@@ -39,6 +43,7 @@ export class PublicRestaurantDto {
       active: restaurant.active,
       minNoticeMinutes: restaurant.minNoticeMinutes,
       maxScheduleDays: restaurant.maxScheduleDays,
+      rating,
     }
   }
 }
@@ -56,9 +61,10 @@ export class RestaurantProfileDto extends PublicRestaurantDto {
 
   static override from(
     restaurant: Restaurant & { city: NonNullable<Restaurant['city']> },
+    rating: RatingSummaryDto,
   ): RestaurantProfileDto {
     return {
-      ...PublicRestaurantDto.from(restaurant),
+      ...PublicRestaurantDto.from(restaurant, rating),
       operationalAddress: restaurant.operationalAddress,
       latitude: restaurant.latitude,
       longitude: restaurant.longitude,

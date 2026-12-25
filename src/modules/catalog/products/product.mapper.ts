@@ -1,3 +1,4 @@
+import type { RatingSummaryDto } from '../../restaurants/dto/rating.dto.js'
 import type { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
 import { RestaurantRefDto } from '../dto/common.dto.js'
 import type {
@@ -48,9 +49,16 @@ export function toProductDetail(
   product: CatalogProduct,
   ingredients: string[],
   allergens: string[],
+  rating: RatingSummaryDto,
   at: Date,
 ): ProductDetailDto {
-  return { ...toProductSummary(product, at), soldOut: product.soldOut, ingredients, allergens }
+  return {
+    ...toProductSummary(product, at),
+    soldOut: product.soldOut,
+    ingredients,
+    allergens,
+    rating,
+  }
 }
 
 export function toOwnProduct(

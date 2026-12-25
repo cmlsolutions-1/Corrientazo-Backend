@@ -84,6 +84,26 @@ export const envSchema = z
     APP_PUBLIC_URL: z.url().default('http://localhost:3000'),
     AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(5),
     AUTH_THROTTLE_TTL: duration('1m'),
+    /**
+     * Límite por IP y por usuario de las rutas sensibles (checkout, QR, reseñas, URL de subida y
+     * webhook). Generoso: solo frena abusos. Contadores en memoria, por instancia.
+     */
+    SENSITIVE_THROTTLE_IP_LIMIT: z.coerce.number().int().min(1).default(120),
+    SENSITIVE_THROTTLE_USER_LIMIT: z.coerce.number().int().min(1).default(30),
+    SENSITIVE_THROTTLE_TTL: duration('1m'),
+    /**
+     * `trust proxy` de Express: `false` (por defecto, conexión directa), `true`, el número de
+     * proxies delante de la API o una lista de IP/subredes. Sin esto, detrás de un proxy todas las
+     * peticiones comparten la IP del proxy (rate limiting y `ip_address` de las sesiones).
+     */
+    TRUST_PROXY: z
+      .string()
+      .default('false')
+      .transform((value): boolean | number | string => {
+        if (value === 'true') return true
+        if (value === 'false' || value === '') return false
+        return /^\d+$/.test(value) ? Number(value) : value
+      }),
     /** Solo con NODE_ENV=development: el adaptador de correo de desarrollo registra los enlaces. */
     MAIL_DEV_LOG_LINKS: booleanString,
 
@@ -93,6 +113,24 @@ export const envSchema = z
     S3_ACCESS_KEY_ID: z.string().min(1),
     S3_SECRET_ACCESS_KEY: z.string().min(1),
     S3_FORCE_PATH_STYLE: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((value) => value === 'true'),
+    /**
+     * Endpoint con el que se firman las URL que usa el navegador (subida y lectura de fotos). En
+     * docker-compose la API habla con `http://minio:9000`, que el navegador no resuelve. Por defecto,
+     * S3_ENDPOINT.
+     */
+    S3_PUBLIC_ENDPOINT: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.url().optional(),
+    ),
+    /** Vida de la URL firmada para subir una foto. */
+    S3_UPLOAD_URL_TTL: duration('5m'),
+    /** Vida de las URL firmadas de lectura de las fotos de las reseñas. */
+    S3_DOWNLOAD_URL_TTL: duration('10m'),
+    /** Crea el bucket al arrancar si no existe (desarrollo y pruebas; en producción ya existe). */
+    S3_CREATE_BUCKET: z
       .enum(['true', 'false'])
       .default('true')
       .transform((value) => value === 'true'),

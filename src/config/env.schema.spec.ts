@@ -34,6 +34,22 @@ describe('parseEnv', () => {
     expect(env.WOMPI_API_URL).toBe('https://sandbox.wompi.co/v1')
     expect(env.PAYMENT_PENDING_TTL).toBe(60 * 60_000)
     expect(env.PAYMENT_WEBHOOK_MAX_AGE).toBe(25 * 3_600_000)
+    expect(env.SENSITIVE_THROTTLE_IP_LIMIT).toBe(120)
+    expect(env.SENSITIVE_THROTTLE_USER_LIMIT).toBe(30)
+    expect(env.TRUST_PROXY).toBe(false)
+    expect(env.S3_PUBLIC_ENDPOINT).toBeUndefined()
+    expect(env.S3_UPLOAD_URL_TTL).toBe(5 * 60_000)
+    expect(env.S3_DOWNLOAD_URL_TTL).toBe(10 * 60_000)
+    expect(env.S3_CREATE_BUCKET).toBe(true)
+  })
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    ['1', 1],
+    ['loopback, 10.0.0.0/8', 'loopback, 10.0.0.0/8'],
+  ])('TRUST_PROXY=%s se entrega a Express como %s', (value, expected) => {
+    expect(parseEnv({ ...base, TRUST_PROXY: value }).TRUST_PROXY).toEqual(expected)
   })
 
   it('acepta varios orígenes de CORS separados por coma', () => {

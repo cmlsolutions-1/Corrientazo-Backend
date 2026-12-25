@@ -25,6 +25,7 @@ import {
 } from '@nestjs/swagger'
 import { isUUID } from 'class-validator'
 import type { Response } from 'express'
+import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator.js'
 import { type AuthenticatedUser, CurrentUser, Roles } from '../../../common/auth/auth.decorators.js'
 import { CheckoutResultDto, CreateCheckoutDto } from '../dto/checkout.dto.js'
 import { OrderingErrors } from '../ordering.errors.js'
@@ -43,6 +44,7 @@ export const checkoutIdPipe = new ParseUUIDPipe({
 export class CheckoutController {
   constructor(private readonly checkouts: CheckoutService) {}
 
+  @RateLimit('sensitive')
   @Post()
   @ApiOperation({
     summary: 'Confirma el carrito: un pedido por restaurante',

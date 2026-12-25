@@ -8,8 +8,10 @@ import {
   RestaurantProfileDto,
   type UpdateRestaurantRulesDto,
 } from './dto/restaurant.dto.js'
+import { NO_RATING } from './dto/rating.dto.js'
 import type { ServicesResponseDto, UpdateServicesDto } from './dto/services.dto.js'
 import { Restaurant } from './entities/restaurant.entity.js'
+import { RestaurantRatingsRepository } from './restaurant-ratings.repository.js'
 import { RestaurantServicesRepository } from './restaurant-services.repository.js'
 import { RestaurantErrors } from './restaurant.errors.js'
 import { findScheduleIssues } from './schedule-rules.js'
@@ -22,6 +24,7 @@ export class RestaurantsService {
     @InjectRepository(Restaurant) private readonly restaurants: Repository<Restaurant>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly services: RestaurantServicesRepository,
+    private readonly ratings: RestaurantRatingsRepository,
   ) {}
 
   // ---- Catálogo público ----
@@ -40,8 +43,11 @@ export class RestaurantsService {
       .limit(query.limit)
     if (query.cityId) builder.andWhere('r.cityId = :cityId', { cityId: query.cityId })
     const [rows, total] = await builder.getManyAndCount()
+    const ratings = await this.ratings.forRestaurants(rows.map((row) => row.id))
     return {
-      items: rows.map((row) => PublicRestaurantDto.from(row as RestaurantWithCity)),
+      items: rows.map((row) =>
+        PublicRestaurantDto.from(row as RestaurantWithCity, ratings.get(row.id) ?? NO_RATING),
+      ),
       total,
       limit: query.limit,
       offset: query.offset,
@@ -58,13 +64,17 @@ export class RestaurantsService {
       relations: { city: true },
     })
     if (!restaurant) throw RestaurantErrors.notFound()
-    return PublicRestaurantDto.from(restaurant as RestaurantWithCity)
+    return PublicRestaurantDto.from(
+      restaurant as RestaurantWithCity,
+      await this.ratings.forRestaurant(restaurant.id),
+    )
   }
 
   // ---- Restaurante autenticado (propiedad: owner_user_id = usuario) ----
 
   async getProfile(ownerUserId: string): Promise<RestaurantProfileDto> {
-    return RestaurantProfileDto.from(await this.findOwned(ownerUserId))
+    const restaurant = await this.findOwned(ownerUserId)
+    return RestaurantProfileDto.from(restaurant, await this.ratings.forRestaurant(restaurant.id))
   }
 
   async updateRules(

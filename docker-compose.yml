@@ -55,6 +55,11 @@ services:
       S3_BUCKET: ${S3_BUCKET:-corrientazo-reviews}
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-corrientazo}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-corrientazo-dev-only}
+      # El navegador no resuelve "minio": las URL firmadas usan el puerto publicado en el host.
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      # La API crea el bucket al arrancar si no existe.
+      S3_CREATE_BUCKET: 'true'
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
     ports:
       - '${API_PORT:-3001}:3001'
