@@ -51,6 +51,53 @@ El resto de módulos llega en las fases siguientes.
   (`LogMailService`) solo escribe los enlaces en el log si `NODE_ENV=development` **y**
   `MAIL_DEV_LOG_LINKS=true`. En cualquier otro caso registra solo el asunto.
 - `POST /v1/auth/google` necesita `GOOGLE_CLIENT_ID`; sin ella responde 503.
+- Límites de login y recuperación: ver [Rate limiting del login](#rate-limiting-del-login-y-el-intermediario-de-next).
+
+### Rate limiting del login y el intermediario de Next
+
+La protección contra fuerza bruta es **por cuenta**, no por IP compartida: frena al atacante sin
+bloquear a los demás usuarios (D-28).
+
+| Límite                                 | Variables                                     | Por defecto     |
+| -------------------------------------- | --------------------------------------------- | --------------- |
+| Login y forgot por IP real (cada ruta) | `AUTH_THROTTLE_LIMIT`, `AUTH_THROTTLE_TTL`    | 100 por minuto  |
+| Login **fallido** por correo + IP      | `AUTH_FAILURE_LIMIT`, `AUTH_FAILURE_WINDOW`   | 5 en 15 minutos |
+| Forgot por correo + IP                 | `AUTH_RECOVERY_LIMIT`, `AUTH_RECOVERY_WINDOW` | 5 en 15 minutos |
+
+- Solo cuentan los fallos de credenciales (401 `INVALID_CREDENTIALS`); un login exitoso reinicia
+  el contador. Bloqueada la combinación correo + IP, también se rechaza la contraseña correcta
+  hasta que pase la ventana; la misma cuenta desde otra red y las demás cuentas siguen entrando.
+- 429 `TOO_MANY_REQUESTS` con mensaje en español ("Demasiados intentos fallidos con este correo.
+  Espera 15 minutos…"), `details.retryAfterSeconds` y el encabezado estándar `Retry-After`
+  (segundos).
+- Contadores en memoria (una instancia; con varias réplicas hace falta Redis).
+
+**IP real del cliente.** Login, registro, Google, refresh y logout pasan por el intermediario de
+Next (`corrientazo/app/api/session/[action]/route.ts`): sin más, todas las peticiones llegarían
+con la IP del servidor de Next. La API toma la IP del cliente de `X-Forwarded-For` solo si la
+petición viene de alguien de confianza; si no, la ignora (un navegador no puede falsificarla):
+
+1. **Secreto compartido (recomendado, sirve en desarrollo y producción).** Define el mismo valor
+   (32 caracteres o más, por ejemplo `openssl rand -hex 32`) en la API como `TRUSTED_PROXY_SECRET`
+   y en Next como variable **de servidor** (sin `NEXT_PUBLIC_`). El intermediario debe enviar en
+   cada petición a la API:
+   - `X-Proxy-Secret: <secreto>`
+   - `X-Forwarded-For: <IP del navegador>`: la IP con la que el navegador llegó a Next. La API
+     usa la **última** IP válida de la lista, así que el intermediario debe **agregar** la IP del
+     cliente al final (o reemplazar la cabecera), nunca reenviar solo la que mandó el navegador.
+     Detrás de un balanceador, la IP del cliente es la que ese balanceador agregó.
+   - `X-Request-Id` (opcional, como hoy).
+     La API compara el secreto en tiempo constante, borra el encabezado antes de registrar la
+     petición y nunca lo escribe en el log.
+2. **`TRUST_PROXY`** (Express `trust proxy`): número de saltos o lista de IP/subredes de los
+   proxies (`10.0.0.0/8`, `loopback`…). Útil cuando un balanceador propio está delante de la API.
+   En desarrollo no sirve para Next: la API en Docker ve la IP de la puerta de enlace de Docker y
+   cualquiera en la máquina llega desde la misma IP.
+
+En desarrollo con `docker compose`: agrega `TRUSTED_PROXY_SECRET=<secreto>` al `.env` de la API
+(el compose lo pasa al contenedor) y el mismo valor en el `.env.local` de Next. Sin secreto, todo
+el tráfico del intermediario cuenta como una sola IP (100 logins por minuto en total), pero el
+bloqueo por cuenta sigue funcionando.
 
 ## Territorio, restaurantes y horarios
 
@@ -109,8 +156,8 @@ El resto de módulos llega en las fases siguientes.
 - `ingredients` y `allergens`, si se envían, reemplazan la lista completa. Los alérgenos son un
   catálogo global por nombre: uno nuevo se agrega y uno existente se reutiliza sin distinguir
   mayúsculas.
-- `imageUrl` recibe una URL http(s). La subida a S3 existe solo para las fotos de las reseñas; la
-  de imágenes de productos sigue pendiente.
+- `imageUrl` recibe una URL http(s) externa o la `key` de una imagen subida al bucket (ver
+  [Imágenes del catálogo](#imágenes-del-catálogo)).
 - `stock` es un valor absoluto, editado bajo bloqueo de fila. El checkout lo descuenta y el
   rechazo o la cancelación lo devuelven.
 
@@ -453,6 +500,54 @@ La API crea el bucket (`S3_BUCKET`, por defecto `corrientazo-reviews`) al arranc
 En docker-compose la API habla con `http://minio:9000`, pero firma las URL del navegador con
 `S3_PUBLIC_ENDPOINT` (`http://localhost:9000`). El bucket es privado: las fotos solo se leen con
 las URL firmadas que devuelven las reseñas.
+
+## Huecos de la integración (Fase 9)
+
+Lo que el frontend necesitaba y la API no tenía.
+
+| Endpoint                                                   | Acceso     | Qué hace                                                                         |
+| ---------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------- |
+| `GET /v1/restaurants/:id/custom-menu-options?mealService=` | público    | Menú al gusto: opciones activas agrupadas por grupo, con precio                  |
+| `GET /v1/products?restaurantId=`                           | público    | Productos de un restaurante; se combina con `cityId`, `mealService`, `type`, `q` |
+| `PATCH /v1/restaurant/me`                                  | RESTAURANT | Perfil (nombre, descripción, imagen, sector, dirección, coordenadas) y reglas    |
+| `POST /v1/restaurant/me/images/uploads`                    | RESTAURANT | URL firmada para subir una imagen del restaurante, un producto o una promoción   |
+
+- **Menú al gusto:** `[{ group: { id, mealService, name, sortOrder }, options: [{ id, name,
+description, price }] }]`, por servicio (desayuno, almuerzo, cena), grupo (`sort_order`) y
+  nombre. 404 `RESTAURANT_NOT_FOUND` si el restaurante no existe o está suspendido. Con los `id`
+  elegidos: `POST /v1/cart/items { type: "CUSTOM_MEAL", restaurantId, mealService, optionIds }`.
+- **Destino del pedido:** `GET /v1/orders/:id` trae `destination { label, addressLine, sector,
+reference, latitude, longitude }`, la copia guardada en `delivery` al pagar.
+  `GET /v1/restaurant/me/orders/:id` trae `destination` **sin coordenadas** (el frontend solo
+  mostraba el texto). El domiciliario ya lo veía en sus entregas.
+- **Acciones válidas:** los pedidos del cliente y del restaurante traen `allowedTransitions` (los
+  estados a los que ese rol puede llevarlo ahora; `["CANCELLED"]` = el cliente puede cancelar).
+- **Perfil:** solo cambia lo enviado. `latitude` y `longitude` van juntas. Renombrar no cambia el
+  slug; la ciudad, el estado y la comisión son del admin (400 si se envían) (D-30).
+
+### Imágenes del catálogo
+
+1. `POST /v1/restaurant/me/images/uploads { target: RESTAURANT | PRODUCT | PROMOTION, contentType:
+image/jpeg | image/png | image/webp, sizeBytes }` (máximo 8 MB) → `{ key, uploadUrl, method,
+headers, expiresAt }`.
+2. `PUT` del archivo a `uploadUrl` con los `headers` indicados, antes de `expiresAt`.
+3. Enviar `key` como `imageUrl` en `PATCH /v1/restaurant/me`, o al crear o editar el producto
+   (`/v1/restaurant/me/products`) o la promoción independiente (`/v1/restaurant/me/promotions`).
+
+- La clave es `restaurants/<restaurante>/<restaurant|product|promotion>/<uuid>.<ext>`. Al guardar,
+  la API verifica que sea del restaurante y que el objeto exista con el tipo y el tamaño
+  permitidos: si no, 422 `INVALID_IMAGE` con `details.reason` (`NOT_OWNED`, `NOT_UPLOADED`,
+  `INVALID_TYPE`, `TOO_LARGE`). Si el almacenamiento no responde, 503 `STORAGE_UNAVAILABLE`.
+- Las URL externas http(s) se siguen aceptando y se devuelven tal cual.
+- Al leer (catálogo, perfil, promociones, carrito), una clave sale como URL firmada de
+  `S3_IMAGE_URL_TTL` (12 h por defecto). El frontend debe usar `imageUrl` tal como llega y no
+  guardarla: al recargar los datos recibe una nueva.
+
+### OpenAPI
+
+Cada respuesta de error documentada usa el esquema común `ApiErrorResponseDto` (`{ statusCode,
+code, message, details }`). `limit` y `offset` son `number`; `customer` (entregas del
+domiciliario y fallas del admin) y `city` (restaurantes del admin) tienen su tipo.
 
 ## Requisitos
 

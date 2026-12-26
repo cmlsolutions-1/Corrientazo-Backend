@@ -9,6 +9,7 @@ import {
 import { reviewIncludesProduct } from './product-reviews.sql.js'
 import { DomainException } from '../../../common/errors/domain.exception.js'
 import type { Page } from '../../../common/pagination/page.dto.js'
+import { RestaurantImagesService } from '../../restaurants/images/restaurant-images.service.js'
 import { RestaurantOwnershipService } from '../../restaurants/restaurant-ownership.service.js'
 import { CatalogErrors } from '../catalog.errors.js'
 import {
@@ -62,6 +63,7 @@ export class ProductsService {
     @InjectRepository(Promotion) private readonly promotions: Repository<Promotion>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly ownership: RestaurantOwnershipService,
+    private readonly images: RestaurantImagesService,
   ) {}
 
   // ---- Catálogo público ----
@@ -85,6 +87,9 @@ export class ProductsService {
       .offset(query.offset)
       .limit(query.limit)
     if (query.cityId) builder.andWhere('r.cityId = :cityId', { cityId: query.cityId })
+    if (query.restaurantId) {
+      builder.andWhere('p.restaurantId = :restaurantId', { restaurantId: query.restaurantId })
+    }
     if (query.mealService) {
       builder.andWhere('p.mealService = :mealService', { mealService: query.mealService })
     }
@@ -101,7 +106,9 @@ export class ProductsService {
     }
     const [rows, total] = await builder.getManyAndCount()
     return {
-      items: rows.map((row) => toProductSummary(row as CatalogProduct, at)),
+      items: await this.images.resolveAll(
+        rows.map((row) => toProductSummary(row as CatalogProduct, at)),
+      ),
       total,
       limit: query.limit,
       offset: query.offset,
@@ -121,12 +128,14 @@ export class ProductsService {
     if (!product) throw CatalogErrors.productNotFound()
     const [details] = await this.loadDetails([product.id])
     const promotion = await this.promotions.findOne({ where: { productId: product.id } })
-    return toProductDetail(
-      { ...(product as CatalogProduct), linkedPromotion: promotion },
-      details.ingredients,
-      details.allergens,
-      await this.ratingOf(product.id),
-      at,
+    return this.images.resolveOne(
+      toProductDetail(
+        { ...(product as CatalogProduct), linkedPromotion: promotion },
+        details.ingredients,
+        details.allergens,
+        await this.ratingOf(product.id),
+        at,
+      ),
     )
   }
 
@@ -180,6 +189,7 @@ export class ProductsService {
       )
     }
     const restaurantId = await this.ownership.restaurantIdOf(ownerUserId)
+    await this.images.assertUsable(restaurantId, dto.imageUrl)
     const id = await this.dataSource.transaction(async (manager) => {
       const inserted = await manager.insert(Product, {
         restaurantId,
@@ -200,6 +210,7 @@ export class ProductsService {
    */
   async update(ownerUserId: string, id: string, dto: UpdateProductDto): Promise<OwnProductDto> {
     const restaurantId = await this.ownership.restaurantIdOf(ownerUserId)
+    await this.images.assertUsable(restaurantId, dto.imageUrl)
     await this.dataSource.transaction(async (manager) => {
       const locked = await manager
         .createQueryBuilder(Product, 'p')
@@ -303,13 +314,15 @@ export class ProductsService {
       this.loadDetails(ids),
       ids.length ? this.promotions.find({ where: { productId: In(ids) } }) : [],
     ])
-    return rows.map((row, index) =>
-      toOwnProduct(
-        row,
-        details[index].ingredients,
-        details[index].allergens,
-        promotions.find((promotion) => promotion.productId === row.id) ?? null,
-        at,
+    return this.images.resolveAll(
+      rows.map((row, index) =>
+        toOwnProduct(
+          row,
+          details[index].ingredients,
+          details[index].allergens,
+          promotions.find((promotion) => promotion.productId === row.id) ?? null,
+          at,
+        ),
       ),
     )
   }

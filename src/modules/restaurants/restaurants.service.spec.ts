@@ -1,4 +1,5 @@
 import { HttpException } from '@nestjs/common'
+import type { RestaurantImagesService } from './images/restaurant-images.service.js'
 import type { DataSource, Repository } from 'typeorm'
 import { AvailabilityService } from './availability/availability.service.js'
 import type { Restaurant } from './entities/restaurant.entity.js'
@@ -54,13 +55,20 @@ function setup(found: Restaurant | null = restaurant) {
     forRestaurant: vi.fn().mockResolvedValue(NO_RATING),
     forRestaurants: vi.fn().mockResolvedValue(new Map()),
   } as unknown as RestaurantRatingsRepository
+  const images = {
+    assertUsable: vi.fn().mockResolvedValue(undefined),
+    resolveOne: vi.fn(<T>(item: T) => Promise.resolve(item)),
+    resolveAll: vi.fn(<T>(items: T[]) => Promise.resolve(items)),
+  }
   return {
     service: new RestaurantsService(
       repo as unknown as Repository<Restaurant>,
       dataSource,
       services,
       ratings,
+      images as unknown as RestaurantImagesService,
     ),
+    images,
     repo,
     dataSource,
     services,
@@ -97,16 +105,51 @@ describe('RestaurantsService', () => {
     expect((await errorOf(service.getProfile('u9'))).body.code).toBe('RESTAURANT_PROFILE_NOT_FOUND')
   })
 
-  it('updateRules solo escribe los campos enviados, sobre el restaurante propio', async () => {
+  it('updateProfile solo escribe los campos enviados, sobre el restaurante propio', async () => {
     const { service, repo } = setup()
-    await service.updateRules('u1', { maxScheduleDays: 3, capacityPerSlot: null })
+    await service.updateProfile('u1', { maxScheduleDays: 3, capacityPerSlot: null })
     expect(repo.update).toHaveBeenCalledWith(
       { id: 'r1' },
       { maxScheduleDays: 3, capacityPerSlot: null },
     )
 
     repo.update.mockClear()
-    await service.updateRules('u1', {})
+    await service.updateProfile('u1', {})
+    expect(repo.update).not.toHaveBeenCalled()
+  })
+
+  it('updateProfile edita el perfil sin tocar el slug y valida la imagen del propio restaurante', async () => {
+    const { service, repo, images } = setup()
+    await service.updateProfile('u1', {
+      name: 'Nuevo nombre',
+      description: 'Otra',
+      imageUrl: 'restaurants/r1/restaurant/x.jpg',
+      publicSector: 'Norte',
+      operationalAddress: 'Calle 1',
+      latitude: 4.5,
+      longitude: -75.6811234,
+    })
+    expect(images.assertUsable).toHaveBeenCalledWith('r1', 'restaurants/r1/restaurant/x.jpg')
+    expect(repo.update).toHaveBeenCalledWith(
+      { id: 'r1' },
+      {
+        name: 'Nuevo nombre',
+        description: 'Otra',
+        imageUrl: 'restaurants/r1/restaurant/x.jpg',
+        publicSector: 'Norte',
+        operationalAddress: 'Calle 1',
+        latitude: '4.500000',
+        longitude: '-75.681123',
+      },
+    )
+  })
+
+  it('updateProfile no escribe nada si la imagen no es válida', async () => {
+    const { service, repo, images } = setup()
+    images.assertUsable.mockRejectedValueOnce(new Error('INVALID_IMAGE'))
+    await expect(service.updateProfile('u1', { name: 'X y Z', imageUrl: 'k' })).rejects.toThrow(
+      'INVALID_IMAGE',
+    )
     expect(repo.update).not.toHaveBeenCalled()
   })
 

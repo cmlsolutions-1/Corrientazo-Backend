@@ -60,6 +60,8 @@ services:
       # La API crea el bucket al arrancar si no existe.
       S3_CREATE_BUCKET: 'true'
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      # El intermediario de Next corre fuera de Docker: se identifica con este secreto (README).
+      TRUSTED_PROXY_SECRET: ${TRUSTED_PROXY_SECRET:-}
       SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
     ports:
       - '${API_PORT:-3001}:3001'

@@ -1,9 +1,17 @@
+import type { RestaurantImagesService } from '../../restaurants/images/restaurant-images.service.js'
 import { HttpException } from '@nestjs/common'
 import type { DataSource, Repository } from 'typeorm'
 import type { RestaurantOwnershipService } from '../../restaurants/restaurant-ownership.service.js'
 import type { Product } from '../entities/product.entity.js'
 import type { Promotion } from '../entities/promotion.entity.js'
 import { normalizeSearch, ProductsService } from './products.service.js'
+
+/** Imágenes sin cambios: las URL firmadas se prueban en RestaurantImagesService y en e2e. */
+const images = {
+  assertUsable: vi.fn().mockResolvedValue(undefined),
+  resolveOne: <T>(item: T) => Promise.resolve(item),
+  resolveAll: <T>(items: T[]) => Promise.resolve(items),
+} as unknown as RestaurantImagesService
 
 async function errorOf(promise: Promise<unknown>) {
   const error = await promise.then(
@@ -42,6 +50,7 @@ function setup(locked: Partial<Product> | null) {
     {} as Repository<Promotion>,
     dataSource,
     ownership,
+    images,
   )
   // La relectura final no es parte de lo que se prueba aquí.
   vi.spyOn(service, 'findOwn').mockResolvedValue({} as never)

@@ -42,6 +42,21 @@ export class CustomMenuOptionDto {
   @ApiProperty() active: boolean
 }
 
+/** Opción pública del menú al gusto: sin estado ni datos internos (solo se listan las activas). */
+export class PublicCustomMenuOptionDto {
+  @ApiProperty({ format: 'uuid', description: 'Va en optionIds de POST /v1/cart/items' })
+  id: string
+  @ApiProperty({ example: 'Huevos rancheros' }) name: string
+  @ApiProperty() description: string
+  @ApiProperty({ example: '6500', description: 'COP' }) price: string
+}
+
+export class PublicCustomMenuGroupDto {
+  @ApiProperty({ type: MenuOptionGroupDto }) group: MenuOptionGroupDto
+  @ApiProperty({ type: PublicCustomMenuOptionDto, isArray: true })
+  options: PublicCustomMenuOptionDto[]
+}
+
 export class UpdateCustomMenuOptionDto {
   @ApiPropertyOptional({ description: 'Grupo de GET /v1/menu-option-groups (define el servicio)' })
   @ValidateIf((dto: UpdateCustomMenuOptionDto) => dto.optionGroupId !== undefined)

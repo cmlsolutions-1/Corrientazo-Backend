@@ -80,6 +80,8 @@ export function testEnv(databaseUrl: string, overrides: Record<string, string> =
     S3_ACCESS_KEY_ID: MINIO_TEST_USER,
     S3_SECRET_ACCESS_KEY: MINIO_TEST_PASSWORD,
     AUTH_THROTTLE_LIMIT: '1000',
+    AUTH_FAILURE_LIMIT: '1000',
+    AUTH_RECOVERY_LIMIT: '1000',
     SENSITIVE_THROTTLE_IP_LIMIT: '1000',
     SENSITIVE_THROTTLE_USER_LIMIT: '1000',
     ...overrides,

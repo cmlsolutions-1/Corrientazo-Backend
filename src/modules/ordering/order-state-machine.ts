@@ -27,6 +27,16 @@ export function canTransition(from: OrderStatus, to: OrderStatus, role: UserRole
   )
 }
 
+/**
+ * Estados a los que `role` puede llevar el pedido desde `from`, para que el frontend muestre solo
+ * los botones válidos. Las precondiciones del domiciliario (QR, asignación) no se evalúan aquí.
+ */
+export function allowedTransitions(from: OrderStatus, role: UserRole): OrderStatus[] {
+  return ORDER_TRANSITIONS.filter((rule) => rule.from === from && rule.role === role).map(
+    (rule) => rule.to,
+  )
+}
+
 /** Estados que devuelven el inventario y liberan la entrega (D-6). */
 export const RELEASING_STATUSES: readonly OrderStatus[] = ['REJECTED', 'CANCELLED']
 

@@ -1,6 +1,6 @@
 import { USER_ROLES } from '../identity/entities/app-user.entity.js'
 import { ORDER_STATUSES } from './entities/customer-order.entity.js'
-import { canTransition } from './order-state-machine.js'
+import { allowedTransitions, canTransition } from './order-state-machine.js'
 
 /** `allowedTransition` del frontend, como lista: (de, a, rol). */
 const ALLOWED = new Set([
@@ -35,5 +35,15 @@ describe('canTransition (OrderStateMachine)', () => {
         for (const role of USER_ROLES) expect(canTransition(from, to, role)).toBe(false)
       }
     }
+  })
+})
+
+describe('allowedTransitions', () => {
+  it('lista los destinos válidos por rol', () => {
+    expect(allowedTransitions('PENDING', 'RESTAURANT')).toEqual(['CONFIRMED', 'REJECTED'])
+    expect(allowedTransitions('PENDING', 'CUSTOMER')).toEqual(['CANCELLED'])
+    expect(allowedTransitions('CONFIRMED', 'CUSTOMER')).toEqual([])
+    expect(allowedTransitions('ON_THE_WAY', 'COURIER')).toEqual(['DELIVERED', 'NOT_RECEIVED'])
+    expect(allowedTransitions('DELIVERED', 'RESTAURANT')).toEqual([])
   })
 })

@@ -6,12 +6,14 @@ import {
   MEAL_SERVICES,
   type MealService,
 } from '../../restaurants/entities/restaurant-meal-service.entity.js'
+import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
 import { RestaurantOwnershipService } from '../../restaurants/restaurant-ownership.service.js'
 import { CatalogErrors } from '../catalog.errors.js'
 import type {
   CreateCustomMenuOptionDto,
   CustomMenuOptionDto,
   MenuOptionGroupDto,
+  PublicCustomMenuGroupDto,
   UpdateCustomMenuOptionDto,
 } from '../dto/custom-menu.dto.js'
 import { CustomMenuOption } from '../entities/custom-menu-option.entity.js'
@@ -37,6 +39,7 @@ export class CustomMenuService {
   constructor(
     @InjectRepository(MenuOptionGroup) private readonly groups: Repository<MenuOptionGroup>,
     @InjectRepository(CustomMenuOption) private readonly options: Repository<CustomMenuOption>,
+    @InjectRepository(Restaurant) private readonly restaurants: Repository<Restaurant>,
     private readonly ownership: RestaurantOwnershipService,
   ) {}
 
@@ -49,6 +52,49 @@ export class CustomMenuService {
           serviceOrder(a.mealService) - serviceOrder(b.mealService) || a.sortOrder - b.sortOrder,
       )
       .map(groupDto)
+  }
+
+  /**
+   * Opciones activas de un restaurante visible, agrupadas como en `CustomMealBuilder` del
+   * frontend: servicio, grupo (`sort_order`) y, dentro del grupo, por nombre (no hay una columna
+   * de orden por opción; es el mismo orden del carrito). 404 si el restaurante no existe, está
+   * suspendido o su ciudad no está activa.
+   */
+  async listPublic(
+    restaurantId: string,
+    mealService?: MealService,
+  ): Promise<PublicCustomMenuGroupDto[]> {
+    const visible = await this.restaurants
+      .createQueryBuilder('r')
+      .innerJoin('r.city', 'c')
+      .where('r.id = :restaurantId AND r.active = true AND c.active = true', { restaurantId })
+      .getExists()
+    if (!visible) throw CatalogErrors.restaurantNotFound()
+    const rows = await this.options
+      .createQueryBuilder('o')
+      .innerJoinAndSelect('o.optionGroup', 'g')
+      .where('o.restaurantId = :restaurantId AND o.active = true', { restaurantId })
+      .andWhere(mealService ? 'g.mealService = :mealService' : 'TRUE', { mealService })
+      .orderBy('g.sortOrder', 'ASC')
+      .addOrderBy('o.name', 'ASC')
+      .addOrderBy('o.id', 'ASC')
+      .getMany()
+    rows.sort(
+      (a, b) => serviceOrder(a.optionGroup!.mealService) - serviceOrder(b.optionGroup!.mealService),
+    )
+    const groups = new Map<number, PublicCustomMenuGroupDto>()
+    for (const row of rows) {
+      const group = row.optionGroup!
+      const entry = groups.get(group.id) ?? { group: groupDto(group), options: [] }
+      entry.options.push({
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        price: row.price.toString(),
+      })
+      groups.set(group.id, entry)
+    }
+    return [...groups.values()]
   }
 
   async listOwn(ownerUserId: string, mealService?: MealService): Promise<CustomMenuOptionDto[]> {

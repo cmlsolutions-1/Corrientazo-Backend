@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/common'
+import { Body, Controller, HttpCode, HttpStatus, Post, Req, UseInterceptors } from '@nestjs/common'
 import {
   ApiAcceptedResponse,
   ApiBadRequestResponse,
@@ -14,6 +14,7 @@ import {
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger'
 import type { Request } from 'express'
+import { clientIpOf } from '../../../common/http/client-ip.js'
 import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator.js'
 import {
   type AuthenticatedUser,
@@ -35,11 +36,12 @@ import {
 } from '../dto/user-response.dto.js'
 import { AuthService } from './auth.service.js'
 import { FORGOT_PASSWORD_MESSAGE, PasswordResetService } from './password-reset.service.js'
+import { LoginAttemptsInterceptor } from './login-attempts.js'
 import { type ClientContext, SessionService } from './session.service.js'
 
 const clientContext = (req: Request): ClientContext => ({
   userAgent: req.headers['user-agent'],
-  ipAddress: req.ip,
+  ipAddress: clientIpOf(req),
 })
 
 @ApiTags('auth')
@@ -62,7 +64,8 @@ export class AuthController {
   }
 
   @Public()
-  @RateLimit('auth')
+  @RateLimit('login')
+  @UseInterceptors(LoginAttemptsInterceptor)
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Inicio de sesión con correo y contraseña' })
@@ -115,7 +118,7 @@ export class AuthController {
   }
 
   @Public()
-  @RateLimit('auth')
+  @RateLimit('recovery')
   @Post('password/forgot')
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Solicita un enlace de recuperación (no revela si el correo existe)' })

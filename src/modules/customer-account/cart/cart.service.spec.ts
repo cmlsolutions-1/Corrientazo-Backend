@@ -1,9 +1,17 @@
+import type { RestaurantImagesService } from '../../restaurants/images/restaurant-images.service.js'
 import { HttpException } from '@nestjs/common'
 import type { DataSource, Repository } from 'typeorm'
 import type { PricingService } from '../../catalog/pricing/pricing.service.js'
 import type { AvailabilityService } from '../../restaurants/availability/availability.service.js'
 import type { CartItem } from '../entities/cart-item.entity.js'
 import { CartService } from './cart.service.js'
+
+/** Imágenes sin cambios: las URL firmadas se prueban en RestaurantImagesService y en e2e. */
+const images = {
+  assertUsable: vi.fn().mockResolvedValue(undefined),
+  resolveOne: <T>(item: T) => Promise.resolve(item),
+  resolveAll: <T>(items: T[]) => Promise.resolve(items),
+} as unknown as RestaurantImagesService
 
 async function errorOf(promise: Promise<unknown>) {
   const error = await promise.then(
@@ -68,6 +76,7 @@ function setup({
     dataSource,
     pricing,
     availabilityService,
+    images,
   )
   return { service, manager, dataSource }
 }

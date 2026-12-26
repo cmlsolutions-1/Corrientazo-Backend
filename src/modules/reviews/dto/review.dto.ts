@@ -55,7 +55,12 @@ export class CreateReviewDto {
   @MaxLength(2000, { message: 'El comentario admite máximo 2000 caracteres.' })
   comment: string
 
-  @ApiPropertyOptional({ maxLength: 300, nullable: true, description: '"Recomienda: …"' })
+  @ApiPropertyOptional({
+    type: String,
+    maxLength: 300,
+    nullable: true,
+    description: '"Recomienda: …"',
+  })
   @IsOptional()
   @Transform(emptyToNull)
   @IsString({ message: 'Las recomendaciones deben ser texto.' })

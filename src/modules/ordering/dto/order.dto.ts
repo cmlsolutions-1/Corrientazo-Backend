@@ -59,6 +59,12 @@ export class CustomerOrderSummaryDto {
   @ApiProperty({ format: 'uuid' }) checkoutId: string
   @ApiProperty({ enum: ORDER_STATUSES }) status: OrderStatus
   @ApiProperty({ example: 'Pendiente de aceptación' }) statusLabel: string
+  @ApiProperty({
+    enum: ORDER_STATUSES,
+    isArray: true,
+    description: 'Acciones del cliente: CANCELLED = puede cancelar (POST /v1/orders/:id/cancel)',
+  })
+  allowedTransitions: OrderStatus[]
   @ApiProperty({ type: OrderRestaurantDto }) restaurant: OrderRestaurantDto
   @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Programado' })
   scheduledFor: string | null
@@ -100,6 +106,23 @@ export class CustomerOrderDeliveryDto {
   deliveryQr: string | null
 }
 
+/**
+ * Destino tal como se copió en `delivery` al pagar (no cambia si el cliente edita la dirección).
+ * Es lo que el frontend mostraba como `addressSnapshot`.
+ */
+export class OrderDestinationDto {
+  @ApiProperty({ example: 'Casa' }) label: string
+  @ApiProperty({ example: 'Calle 12 # 14-20' }) addressLine: string
+  @ApiProperty({ example: 'Centro' }) sector: string
+  @ApiProperty({ example: 'Portón verde', description: 'Vacío si no hay' }) reference: string
+}
+
+/** El cliente también ve las coordenadas de su destino. */
+export class CustomerOrderDestinationDto extends OrderDestinationDto {
+  @ApiProperty({ type: String, nullable: true, example: '4.533889' }) latitude: string | null
+  @ApiProperty({ type: String, nullable: true, example: '-75.681111' }) longitude: string | null
+}
+
 export class CustomerOrderDetailDto extends CustomerOrderSummaryDto {
   @ApiProperty({ type: OrderItemDto, isArray: true }) items: OrderItemDto[]
   @ApiProperty({ type: OrderEventDto, isArray: true, description: 'Historial, del más antiguo' })
@@ -110,6 +133,12 @@ export class CustomerOrderDetailDto extends CustomerOrderSummaryDto {
     description: 'null en pedidos creados antes de la logística',
   })
   delivery: CustomerOrderDeliveryDto | null
+  @ApiProperty({
+    type: CustomerOrderDestinationDto,
+    nullable: true,
+    description: 'null en pedidos creados antes de la logística',
+  })
+  destination: CustomerOrderDestinationDto | null
 }
 
 export class OrderCustomerDto {
@@ -122,6 +151,12 @@ export class RestaurantOrderSummaryDto {
   @ApiProperty({ example: 'COR-1050' }) orderNumber: string
   @ApiProperty({ enum: ORDER_STATUSES }) status: OrderStatus
   @ApiProperty() statusLabel: string
+  @ApiProperty({
+    enum: ORDER_STATUSES,
+    isArray: true,
+    description: 'Estados a los que el restaurante puede llevarlo (POST …/transitions)',
+  })
+  allowedTransitions: OrderStatus[]
   @ApiProperty({ type: OrderCustomerDto }) customer: OrderCustomerDto
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) scheduledFor: string | null
   @ApiProperty() prepEstimateMinutes: number
@@ -153,6 +188,12 @@ export class RestaurantOrderDetailDto extends RestaurantOrderSummaryDto {
   @ApiProperty({ type: OrderEventDto, isArray: true }) history: OrderEventDto[]
   @ApiProperty({ type: RestaurantOrderDeliveryDto, nullable: true })
   delivery: RestaurantOrderDeliveryDto | null
+  @ApiProperty({
+    type: OrderDestinationDto,
+    nullable: true,
+    description: 'Sin coordenadas: el restaurante solo veía el texto de la dirección',
+  })
+  destination: OrderDestinationDto | null
 }
 
 export class CustomerOrderPageDto {

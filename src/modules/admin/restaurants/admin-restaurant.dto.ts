@@ -32,12 +32,16 @@ export class AdminRestaurantOwnerDto {
   @ApiProperty({ description: 'false = cuenta suspendida' }) active: boolean
 }
 
+export class AdminCityRefDto {
+  @ApiProperty({ format: 'uuid' }) id: string
+  @ApiProperty({ example: 'Armenia' }) name: string
+}
+
 export class AdminRestaurantDto {
   @ApiProperty({ format: 'uuid' }) id: string
   @ApiProperty() name: string
   @ApiProperty() slug: string
-  @ApiProperty({ type: Object, example: { id: 'uuid', name: 'Armenia' } })
-  city: { id: string; name: string }
+  @ApiProperty({ type: AdminCityRefDto }) city: AdminCityRefDto
   @ApiProperty() publicSector: string
   @ApiProperty() operationalAddress: string
   @ApiProperty({ example: '4.536900' }) latitude: string

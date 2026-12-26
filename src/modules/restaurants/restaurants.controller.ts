@@ -1,13 +1,26 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Put, Query } from '@nestjs/common'
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common'
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
+  ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnauthorizedResponse,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger'
 import {
   type AuthenticatedUser,
@@ -15,14 +28,16 @@ import {
   Public,
   Roles,
 } from '../../common/auth/auth.decorators.js'
+import { RateLimit } from '../../common/rate-limit/rate-limit.decorator.js'
 import { AvailabilityService } from './availability/availability.service.js'
 import {
   ListRestaurantsQueryDto,
   PublicRestaurantDto,
   RestaurantPageDto,
   RestaurantProfileDto,
-  UpdateRestaurantRulesDto,
+  UpdateRestaurantProfileDto,
 } from './dto/restaurant.dto.js'
+import { ImageUploadDto, ImageUploadRequestDto } from './images/image.dto.js'
 import {
   AvailabilityQueryDto,
   AvailabilityResponseDto,
@@ -97,15 +112,39 @@ export class OwnRestaurantController {
 
   @Patch()
   @ApiOperation({
-    summary: 'Actualiza las reglas de programación (anticipación, días máximos y capacidad)',
+    summary: 'Actualiza el perfil (nombre, descripción, imagen, ubicación) y las reglas',
+    description:
+      'Solo cambia lo enviado. La ciudad, el estado, la comisión y el slug son del admin (se ' +
+      'rechazan); renombrar no cambia el slug.',
   })
   @ApiOkResponse({ type: RestaurantProfileDto })
   @ApiBadRequestResponse({ description: 'VALIDATION_ERROR (incluye campos no editables)' })
-  updateRules(
+  @ApiUnprocessableEntityResponse({ description: 'INVALID_IMAGE (clave ajena o sin subir)' })
+  @ApiServiceUnavailableResponse({ description: 'STORAGE_UNAVAILABLE' })
+  updateProfile(
     @CurrentUser() user: AuthenticatedUser,
-    @Body() dto: UpdateRestaurantRulesDto,
+    @Body() dto: UpdateRestaurantProfileDto,
   ): Promise<RestaurantProfileDto> {
-    return this.restaurants.updateRules(user.id, dto)
+    return this.restaurants.updateProfile(user.id, dto)
+  }
+
+  @RateLimit('sensitive')
+  @Post('images/uploads')
+  @ApiOperation({
+    summary: 'URL firmada para subir una imagen (restaurante, producto o promoción)',
+    description:
+      'Subir con `PUT` a `uploadUrl` antes de `expiresAt`, con los `headers` indicados (el tipo ' +
+      'y el tamaño exacto forman parte de la firma). Después, enviar `key` como `imageUrl` en ' +
+      'PATCH /v1/restaurant/me, o al crear o editar el producto o la promoción.',
+  })
+  @ApiCreatedResponse({ type: ImageUploadDto })
+  @ApiBadRequestResponse({ description: 'VALIDATION_ERROR (tipo o tamaño no permitidos)' })
+  @ApiServiceUnavailableResponse({ description: 'STORAGE_UNAVAILABLE' })
+  imageUpload(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ImageUploadRequestDto,
+  ): Promise<ImageUploadDto> {
+    return this.restaurants.imageUpload(user.id, dto)
   }
 
   @Get('services')

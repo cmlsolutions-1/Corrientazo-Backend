@@ -127,6 +127,14 @@ export class ListProductsQueryDto extends PageQueryDto {
   @IsUUID('all', { message: 'cityId debe ser un identificador válido.' })
   cityId?: string
 
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'Solo los productos de este restaurante (combinable con los demás filtros)',
+  })
+  @IsOptional()
+  @IsUUID('all', { message: 'restaurantId debe ser un identificador válido.' })
+  restaurantId?: string
+
   @ApiPropertyOptional({ enum: MEAL_SERVICES })
   @IsOptional()
   @IsIn(MEAL_SERVICES, { message: MEAL_SERVICE_MESSAGE })

@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
+import { Restaurant } from '../restaurants/entities/restaurant.entity.js'
 import { RestaurantsModule } from '../restaurants/restaurants.module.js'
 import {
   MenuOptionGroupsController,
+  PublicCustomMenuOptionsController,
   OwnCustomMenuOptionsController,
 } from './custom-menu/custom-menu.controller.js'
 import { CustomMenuService } from './custom-menu/custom-menu.service.js'
@@ -32,6 +34,7 @@ import { PromotionsService } from './promotions/promotions.service.js'
       Promotion,
       MenuOptionGroup,
       CustomMenuOption,
+      Restaurant,
     ]),
     RestaurantsModule,
   ],
@@ -41,6 +44,7 @@ import { PromotionsService } from './promotions/promotions.service.js'
     PromotionsController,
     OwnPromotionsController,
     MenuOptionGroupsController,
+    PublicCustomMenuOptionsController,
     OwnCustomMenuOptionsController,
   ],
   providers: [ProductsService, PromotionsService, CustomMenuService, PricingService],

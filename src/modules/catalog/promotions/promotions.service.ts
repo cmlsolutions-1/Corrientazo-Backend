@@ -5,6 +5,7 @@ import { DomainException } from '../../../common/errors/domain.exception.js'
 import type { Page } from '../../../common/pagination/page.dto.js'
 import { bogotaDate } from '../../../common/time/bogota.js'
 import type { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
+import { RestaurantImagesService } from '../../restaurants/images/restaurant-images.service.js'
 import { RestaurantOwnershipService } from '../../restaurants/restaurant-ownership.service.js'
 import { CatalogErrors } from '../catalog.errors.js'
 import { RestaurantRefDto } from '../dto/common.dto.js'
@@ -61,6 +62,7 @@ export class PromotionsService {
     @InjectRepository(Promotion) private readonly promotions: Repository<Promotion>,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly ownership: RestaurantOwnershipService,
+    private readonly images: RestaurantImagesService,
   ) {}
 
   // ---- Público ----
@@ -94,7 +96,7 @@ export class PromotionsService {
     if (query.cityId) builder.andWhere('r.cityId = :cityId', { cityId: query.cityId })
     const [rows, total] = await builder.getManyAndCount()
     return {
-      items: rows.map((row) => this.toCurrent(row)),
+      items: await this.images.resolveAll(rows.map((row) => this.toCurrent(row))),
       total,
       limit: query.limit,
       offset: query.offset,
@@ -113,7 +115,7 @@ export class PromotionsService {
     })
     const at = new Date()
     return {
-      items: rows.map((row) => this.toOwn(row, at)),
+      items: await this.images.resolveAll(rows.map((row) => this.toOwn(row, at))),
       total,
       limit: query.limit,
       offset: query.offset,
@@ -124,7 +126,7 @@ export class PromotionsService {
     const restaurantId = await this.ownership.restaurantIdOf(ownerUserId)
     const promotion = await this.promotions.findOne({ where: { id, restaurantId } })
     if (!promotion) throw CatalogErrors.promotionNotFound()
-    return this.toOwn(promotion, new Date())
+    return this.images.resolveOne(this.toOwn(promotion, new Date()))
   }
 
   async create(ownerUserId: string, dto: CreatePromotionDto): Promise<OwnPromotionDto> {
@@ -142,6 +144,7 @@ export class PromotionsService {
       if (base.length || standalone.length) throw validationError([...base, ...standalone])
     }
     const restaurantId = await this.ownership.restaurantIdOf(ownerUserId)
+    await this.images.assertUsable(restaurantId, dto.imageUrl)
 
     try {
       const id = await this.dataSource.transaction((manager) =>
@@ -161,6 +164,7 @@ export class PromotionsService {
 
   async update(ownerUserId: string, id: string, dto: UpdatePromotionDto): Promise<OwnPromotionDto> {
     const restaurantId = await this.ownership.restaurantIdOf(ownerUserId)
+    await this.images.assertUsable(restaurantId, dto.imageUrl)
     await this.dataSource.transaction(async (manager) => {
       const current = await manager
         .createQueryBuilder(Promotion, 'pr')

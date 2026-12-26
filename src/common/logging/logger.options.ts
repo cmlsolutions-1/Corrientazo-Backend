@@ -36,6 +36,7 @@ export function buildLoggerOptions(
           'req.headers["x-api-key"]',
           'req.headers["idempotency-key"]',
           'req.headers["x-event-checksum"]',
+          'req.headers["x-proxy-secret"]',
           'res.headers["set-cookie"]',
         ],
         censor: '[oculto]',

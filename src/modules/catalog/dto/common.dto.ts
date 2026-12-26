@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
-import { IsInt, IsUrl, Max, MaxLength, Min } from 'class-validator'
+import { IsInt, isURL, Max, MaxLength, Min, ValidateBy } from 'class-validator'
+import { IMAGE_KEY_PATTERN, isStorageKey } from '../../restaurants/images/image-keys.js'
 import { CityDto } from '../../territory/dto/city.dto.js'
 import type { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
 
@@ -19,12 +20,26 @@ export function MoneyField(label: string): PropertyDecorator {
   }
 }
 
+/**
+ * Imagen: una URL http(s) externa (como hasta ahora) o la `key` devuelta por
+ * `POST /v1/restaurant/me/images/uploads`. Que la clave sea del restaurante y esté subida lo
+ * verifica el servicio (`RestaurantImagesService.assertUsable`).
+ */
 export function ImageUrlField(): PropertyDecorator {
   return (target, key) => {
     Transform(trim)(target, key)
-    IsUrl(
-      { protocols: ['https', 'http'], require_protocol: true },
-      { message: 'La imagen debe ser una URL http(s) válida.' },
+    ValidateBy(
+      {
+        name: 'isImageRef',
+        validator: {
+          validate: (value: unknown) =>
+            typeof value === 'string' &&
+            (isStorageKey(value)
+              ? IMAGE_KEY_PATTERN.test(value)
+              : isURL(value, { protocols: ['https', 'http'], require_protocol: true })),
+        },
+      },
+      { message: 'La imagen debe ser una URL http(s) válida o una imagen subida.' },
     )(target, key)
     MaxLength(500, { message: 'La URL de la imagen admite máximo 500 caracteres.' })(target, key)
   }

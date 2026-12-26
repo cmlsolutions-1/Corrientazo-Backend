@@ -330,10 +330,11 @@ describe('Territorio, restaurantes y horarios (e2e)', () => {
     })
 
     it.each([
+      // Nombre, descripción, imagen y ubicación sí son editables (catalog-gaps.e2e-spec.ts).
       ['serviceCommissionPct', '0.00'],
-      ['name', 'Otro nombre'],
+      ['slug', 'otro-slug'],
+      ['cityId', demoId('u-rest2')],
       ['active', true],
-      ['operationalAddress', 'Otra dirección'],
       ['ownerUserId', demoId('u-rest2')],
     ])('no permite cambiar %s', async (field, value) => {
       const response = await http()

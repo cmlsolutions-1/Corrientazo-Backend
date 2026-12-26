@@ -1,3 +1,5 @@
+import { StorageModule } from '../../common/storage/storage.module.js'
+import { RestaurantImagesService } from './images/restaurant-images.service.js'
 import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { AvailabilityService } from './availability/availability.service.js'
@@ -11,7 +13,10 @@ import { OwnRestaurantController, RestaurantsController } from './restaurants.co
 import { RestaurantsService } from './restaurants.service.js'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Restaurant, RestaurantMealService, ServiceSchedule])],
+  imports: [
+    TypeOrmModule.forFeature([Restaurant, RestaurantMealService, ServiceSchedule]),
+    StorageModule,
+  ],
   controllers: [RestaurantsController, OwnRestaurantController],
   providers: [
     RestaurantsService,
@@ -19,9 +24,11 @@ import { RestaurantsService } from './restaurants.service.js'
     AvailabilityService,
     RestaurantOwnershipService,
     RestaurantRatingsRepository,
+    RestaurantImagesService,
   ],
   // El checkout (Fase 5) valida el horario con AvailabilityService; el catálogo resuelve el
-  // restaurante propio con RestaurantOwnershipService.
-  exports: [AvailabilityService, RestaurantOwnershipService],
+  // restaurante propio con RestaurantOwnershipService; las imágenes del catálogo se resuelven con
+  // RestaurantImagesService.
+  exports: [AvailabilityService, RestaurantOwnershipService, RestaurantImagesService],
 })
 export class RestaurantsModule {}

@@ -24,7 +24,7 @@ import {
   FAILURE_REASONS,
   type FailureReason,
 } from '../entities/delivery.entity.js'
-import { CourierIncidentDto, NamedRefDto } from './courier.dto.js'
+import { CourierIncidentDto, NamedRefDto, PersonNameDto } from './courier.dto.js'
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
 const emptyToNull = ({ value }: { value: unknown }) => {
@@ -283,7 +283,7 @@ export class DeliveryFailureDto {
   @ApiProperty() orderNumber: string
   @ApiProperty({ type: NamedRefDto }) restaurant: NamedRefDto
   @ApiProperty({ type: NamedRefDto, nullable: true }) courier: NamedRefDto | null
-  @ApiProperty({ example: { name: 'Camila Ramírez' } }) customer: { name: string }
+  @ApiProperty({ type: PersonNameDto }) customer: PersonNameDto
   @ApiProperty({ enum: FAILURE_REASONS }) reason: FailureReason
   @ApiProperty() reasonLabel: string
   @ApiProperty({ format: 'date-time' }) failedAt: string

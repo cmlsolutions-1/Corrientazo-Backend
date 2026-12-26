@@ -22,9 +22,14 @@ import {
   CustomMenuOptionDto,
   MealServiceQueryDto,
   MenuOptionGroupDto,
+  PublicCustomMenuGroupDto,
   UpdateCustomMenuOptionDto,
 } from '../dto/custom-menu.dto.js'
 import { CustomMenuService } from './custom-menu.service.js'
+
+export const restaurantIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => CatalogErrors.restaurantNotFound(),
+})
 
 const optionIdPipe = new ParseUUIDPipe({
   exceptionFactory: () => CatalogErrors.customOptionNotFound(),
@@ -42,6 +47,30 @@ export class MenuOptionGroupsController {
   @ApiOkResponse({ type: MenuOptionGroupDto, isArray: true })
   list(@Query() query: MealServiceQueryDto): Promise<MenuOptionGroupDto[]> {
     return this.customMenu.listGroups(query.mealService)
+  }
+}
+
+@ApiTags('restaurants')
+@Controller('restaurants/:restaurantId/custom-menu-options')
+export class PublicCustomMenuOptionsController {
+  constructor(private readonly customMenu: CustomMenuService) {}
+
+  // Menú pequeño (decenas de opciones por restaurante): sin paginar.
+  @Public()
+  @Get()
+  @ApiOperation({
+    summary: 'Menú al gusto de un restaurante: opciones activas agrupadas, con precio',
+    description:
+      'Con los `id` elegidos se agrega el ítem CUSTOM_MEAL: POST /v1/cart/items ' +
+      '{ type: "CUSTOM_MEAL", restaurantId, mealService, optionIds }.',
+  })
+  @ApiOkResponse({ type: PublicCustomMenuGroupDto, isArray: true })
+  @ApiNotFoundResponse({ description: 'RESTAURANT_NOT_FOUND (inexistente o suspendido)' })
+  list(
+    @Param('restaurantId', restaurantIdPipe) restaurantId: string,
+    @Query() query: MealServiceQueryDto,
+  ): Promise<PublicCustomMenuGroupDto[]> {
+    return this.customMenu.listPublic(restaurantId, query.mealService)
   }
 }
 

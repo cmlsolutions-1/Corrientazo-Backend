@@ -82,8 +82,27 @@ export const envSchema = z
     INVITATION_TTL: duration('72h'),
     /** URL pública del frontend: base de los enlaces de recuperación e invitación. */
     APP_PUBLIC_URL: z.url().default('http://localhost:3000'),
-    AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(5),
+    /**
+     * Límite por IP de login y recuperación: holgado, para que una oficina o una red móvil detrás de
+     * una sola IP no se bloquee. La protección contra fuerza bruta es por cuenta (AUTH_FAILURE_*).
+     */
+    AUTH_THROTTLE_LIMIT: z.coerce.number().int().min(1).default(100),
     AUTH_THROTTLE_TTL: duration('1m'),
+    /** Intentos de login fallidos por correo + IP antes de bloquear esa combinación. */
+    AUTH_FAILURE_LIMIT: z.coerce.number().int().min(1).default(5),
+    AUTH_FAILURE_WINDOW: duration('15m'),
+    /** Solicitudes de recuperación de contraseña por correo + IP. */
+    AUTH_RECOVERY_LIMIT: z.coerce.number().int().min(1).default(5),
+    AUTH_RECOVERY_WINDOW: duration('15m'),
+    /**
+     * Secreto compartido con el intermediario de Next (`X-Proxy-Secret`). Solo con él la API toma
+     * la IP del cliente de `X-Forwarded-For` aunque la petición no venga de TRUST_PROXY. Vacío =
+     * desactivado.
+     */
+    TRUSTED_PROXY_SECRET: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.string().min(32, 'debe tener al menos 32 caracteres').optional(),
+    ),
     /**
      * Límite por IP y por usuario de las rutas sensibles (checkout, QR, reseñas, URL de subida y
      * webhook). Generoso: solo frena abusos. Contadores en memoria, por instancia.
@@ -129,6 +148,14 @@ export const envSchema = z
     S3_UPLOAD_URL_TTL: duration('5m'),
     /** Vida de las URL firmadas de lectura de las fotos de las reseñas. */
     S3_DOWNLOAD_URL_TTL: duration('10m'),
+    /**
+     * Vida de las URL firmadas de las imágenes del catálogo subidas al bucket (restaurante,
+     * productos y promociones). Larga, para que una página abierta no pierda las imágenes. Máximo 7d.
+     */
+    S3_IMAGE_URL_TTL: duration('12h').refine(
+      (ms) => ms <= 7 * 24 * 60 * 60 * 1000,
+      'debe ser como máximo 7d (límite de las URL firmadas)',
+    ),
     /** Crea el bucket al arrancar si no existe (desarrollo y pruebas; en producción ya existe). */
     S3_CREATE_BUCKET: z
       .enum(['true', 'false'])

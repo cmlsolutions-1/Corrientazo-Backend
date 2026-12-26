@@ -32,6 +32,11 @@ export class NamedRefDto {
   @ApiProperty() name: string
 }
 
+/** Solo el nombre de la persona (cliente de la entrega). */
+export class PersonNameDto {
+  @ApiProperty({ example: 'Camila Ramírez' }) name: string
+}
+
 export class CourierIncidentDto {
   @ApiProperty({ format: 'uuid' }) id: string
   @ApiProperty({ enum: INCIDENT_TYPES }) type: IncidentType
@@ -94,7 +99,7 @@ export class CourierDeliveryDto {
   @ApiProperty({ enum: ASSIGNMENT_STATUSES }) assignmentStatus: AssignmentStatus
   @ApiProperty({ type: DeliveryRestaurantDto }) restaurant: DeliveryRestaurantDto
   @ApiProperty({ type: DeliveryDestinationDto }) destination: DeliveryDestinationDto
-  @ApiProperty({ example: { name: 'Camila Ramírez' } }) customer: { name: string }
+  @ApiProperty({ type: PersonNameDto }) customer: PersonNameDto
   @ApiProperty({ example: '2.35' }) distanceKm: string
   @ApiProperty({ example: 3 }) itemCount: number
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) scheduledFor: string | null

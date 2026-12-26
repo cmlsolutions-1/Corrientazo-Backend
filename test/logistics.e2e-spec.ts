@@ -882,4 +882,37 @@ describe('Logística (e2e)', () => {
       )
     })
   })
+
+  it('el detalle trae el destino copiado: con coordenadas al cliente y sin ellas al restaurante', async () => {
+    const created = await order('laura')
+    const text = {
+      label: 'Casa',
+      addressLine: 'Calle 20 #14-10',
+      sector: 'Centro',
+      reference: '',
+    }
+    const customer = (await customerDetail(created.id, 'laura')) as unknown as {
+      destination: Record<string, unknown>
+    }
+    expect(customer.destination).toEqual({ ...text, latitude: '4.538900', longitude: '-75.672500' })
+    const restaurant = (await restaurantDetail(created.id)) as unknown as {
+      destination: Record<string, unknown>
+    }
+    expect(restaurant.destination).toEqual(text)
+    // Editar la dirección después no cambia el destino del pedido.
+    await http()
+      .patch(`/v1/me/addresses/${addressOf.laura}`)
+      .set(auth('laura'))
+      .send({ addressLine: 'Carrera 9 #1-1' })
+      .expect(200)
+    const again = (await customerDetail(created.id, 'laura')) as unknown as {
+      destination: { addressLine: string }
+    }
+    expect(again.destination.addressLine).toBe('Calle 20 #14-10')
+    await http()
+      .patch(`/v1/me/addresses/${addressOf.laura}`)
+      .set(auth('laura'))
+      .send({ addressLine: 'Calle 20 #14-10' })
+      .expect(200)
+  })
 })

@@ -6,6 +6,7 @@ import { Product } from '../../catalog/entities/product.entity.js'
 import { Promotion } from '../../catalog/entities/promotion.entity.js'
 import { isPromotionCurrent } from '../../catalog/pricing/pricing.js'
 import { PricingService } from '../../catalog/pricing/pricing.service.js'
+import { RestaurantImagesService } from '../../restaurants/images/restaurant-images.service.js'
 import { AvailabilityService } from '../../restaurants/availability/availability.service.js'
 import type { MealService } from '../../restaurants/entities/restaurant-meal-service.entity.js'
 import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
@@ -73,6 +74,7 @@ export class CartService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly pricing: PricingService,
     private readonly availability: AvailabilityService,
+    private readonly images: RestaurantImagesService,
   ) {}
 
   async getCart(userId: string, at = new Date()): Promise<CartDto> {
@@ -99,7 +101,7 @@ export class CartService {
       items.flatMap((item) => (item.product ? [item.product] : [])),
       at,
     )
-    return items.map((item) => {
+    const lines = items.map((item) => {
       const restaurant = (item.product?.restaurant ??
         item.promotion?.restaurant ??
         item.restaurant) as LineRestaurant
@@ -128,6 +130,9 @@ export class CartService {
       )
       return { item, restaurant, evaluation, dto: toItemDto(item, restaurant, options, evaluation) }
     })
+    // Las imágenes subidas al bucket salen como URL firmada (carrito, cotización y checkout).
+    await this.images.resolveAll(lines.map((line) => line.dto))
+    return lines
   }
 
   async addItem(userId: string, dto: AddCartItemDto, at = new Date()): Promise<CartDto> {

@@ -8,6 +8,8 @@ export const CatalogErrors = {
     new DomainException('PRODUCT_NOT_FOUND', 'Producto no encontrado.', HttpStatus.NOT_FOUND),
   promotionNotFound: () =>
     new DomainException('PROMOTION_NOT_FOUND', 'Promoción no encontrada.', HttpStatus.NOT_FOUND),
+  restaurantNotFound: () =>
+    new DomainException('RESTAURANT_NOT_FOUND', 'Restaurante no encontrado.', HttpStatus.NOT_FOUND),
   customOptionNotFound: () =>
     new DomainException(
       'CUSTOM_MENU_OPTION_NOT_FOUND',

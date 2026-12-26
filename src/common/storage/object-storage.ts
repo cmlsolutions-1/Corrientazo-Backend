@@ -25,8 +25,8 @@ export abstract class ObjectStorage {
     sizeBytes: number,
   ): Promise<PresignedUpload>
 
-  /** URL de lectura de vida corta. */
-  abstract presignDownload(key: string): Promise<string>
+  /** URL de lectura de vida corta (S3_DOWNLOAD_URL_TTL, o la vida dada en segundos). */
+  abstract presignDownload(key: string, expiresInSeconds?: number): Promise<string>
 
   /** Metadatos del objeto, o `null` si no existe. */
   abstract stat(key: string): Promise<StoredObject | null>

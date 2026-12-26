@@ -21,7 +21,7 @@ import {
   type MealService,
 } from '../../restaurants/entities/restaurant-meal-service.entity.js'
 import { CART_ITEM_TYPES, type CartItemType } from '../entities/cart-item.entity.js'
-import type { BlockerCode } from '../cart/quote-rules.js'
+import { BLOCKER_PRECEDENCE, type BlockerCode } from '../cart/quote-rules.js'
 import type { LineIssueCode } from '../cart/cart-lines.js'
 
 const MAX_QUANTITY = 999
@@ -92,20 +92,7 @@ export class CartDto {
 }
 
 export class BlockerDto {
-  @ApiProperty({
-    enum: [
-      'ADDRESS_REQUIRED',
-      'CART_EMPTY',
-      'RESTAURANT_CLOSED',
-      'CITY_MISMATCH',
-      'SCHEDULE_TOO_SOON',
-      'SCHEDULE_TOO_FAR',
-      'OUTSIDE_SCHEDULE',
-      'ADDRESS_WITHOUT_LOCATION',
-      'OUT_OF_COVERAGE',
-      'ITEMS_UNAVAILABLE',
-    ],
-  })
+  @ApiProperty({ enum: BLOCKER_PRECEDENCE, description: 'En orden de precedencia' })
   code: BlockerCode
   @ApiProperty() message: string
   @ApiPropertyOptional({ format: 'uuid' }) restaurantId?: string

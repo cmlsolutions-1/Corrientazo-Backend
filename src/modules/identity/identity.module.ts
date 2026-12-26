@@ -13,6 +13,7 @@ import {
   GoogleAuthLibraryVerifier,
   GoogleIdTokenVerifier,
 } from './auth/google-id-token.verifier.js'
+import { LoginAttemptsInterceptor, LoginAttemptsService } from './auth/login-attempts.js'
 import { PasswordHasher } from './auth/password-hasher.js'
 import { PasswordResetService } from './auth/password-reset.service.js'
 import { SessionService } from './auth/session.service.js'
@@ -41,6 +42,8 @@ import { UsersService } from './users/users.service.js'
     SessionService,
     PasswordResetService,
     PasswordHasher,
+    LoginAttemptsService,
+    LoginAttemptsInterceptor,
     UsersService,
     { provide: GoogleIdTokenVerifier, useClass: GoogleAuthLibraryVerifier },
     // Orden: primero autenticación (JWT) y luego autorización por rol.

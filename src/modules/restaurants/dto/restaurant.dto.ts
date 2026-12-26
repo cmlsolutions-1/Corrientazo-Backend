@@ -1,6 +1,19 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
-import { Type } from 'class-transformer'
-import { IsInt, IsOptional, IsUUID, Max, Min, ValidateIf } from 'class-validator'
+import { Transform, Type } from 'class-transformer'
+import {
+  IsDefined,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  MinLength,
+  ValidateIf,
+} from 'class-validator'
+import { ImageUrlField, trim } from '../../catalog/dto/common.dto.js'
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import { CityDto } from '../../territory/dto/city.dto.js'
 import type { Restaurant } from '../entities/restaurant.entity.js'
@@ -89,11 +102,7 @@ export class ListRestaurantsQueryDto extends PageQueryDto {
   cityId?: string
 }
 
-/**
- * Reglas de programación: lo único que el frontend deja editar al restaurante
- * (`service-schedule-panel.tsx`). Nombre, descripción, dirección, ciudad, estado y comisión no
- * están aquí: `forbidNonWhitelisted` los rechaza.
- */
+/** Reglas de programación (`service-schedule-panel.tsx`). */
 export class UpdateRestaurantRulesDto {
   @ApiPropertyOptional({ minimum: 0, example: 35 })
   @ValidateIf((dto: UpdateRestaurantRulesDto) => dto.minNoticeMinutes !== undefined)
@@ -118,4 +127,85 @@ export class UpdateRestaurantRulesDto {
   @Min(1, { message: 'La capacidad por franja debe ser mayor que 0.' })
   @Max(SMALLINT_MAX, { message: 'La capacidad por franja es demasiado grande.' })
   capacityPerSlot?: number | null
+}
+
+const REQUIRED_MESSAGE = 'Completa los campos obligatorios.'
+const COORDINATES_MESSAGE = 'Envía la latitud y la longitud juntas.'
+
+/**
+ * Perfil editable por el propio restaurante (hallazgo 26: el frontend solo lo mostraba). La
+ * ciudad, el estado, la comisión y el slug son del admin: `forbidNonWhitelisted` los rechaza, y
+ * renombrar no cambia el slug (D-30, provisional).
+ */
+export class UpdateRestaurantProfileDto extends UpdateRestaurantRulesDto {
+  @ApiPropertyOptional({ example: 'Cocina de Doña María', minLength: 3, maxLength: 120 })
+  @ValidateIf((dto: UpdateRestaurantProfileDto) => dto.name !== undefined)
+  @Transform(trim)
+  @IsString({ message: REQUIRED_MESSAGE })
+  @MinLength(3, { message: 'El nombre debe tener al menos 3 caracteres.' })
+  @MaxLength(120, { message: 'El nombre admite máximo 120 caracteres.' })
+  name?: string
+
+  @ApiPropertyOptional({ maxLength: 500 })
+  @ValidateIf((dto: UpdateRestaurantProfileDto) => dto.description !== undefined)
+  @Transform(trim)
+  @IsString({ message: 'La descripción debe ser texto.' })
+  @MaxLength(500, { message: 'La descripción admite máximo 500 caracteres.' })
+  description?: string
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    description:
+      'URL http(s) externa o `key` de POST /v1/restaurant/me/images/uploads (target RESTAURANT); ' +
+      'null la quita',
+  })
+  @IsOptional()
+  @ImageUrlField()
+  imageUrl?: string | null
+
+  @ApiPropertyOptional({ example: 'La Castellana', maxLength: 120, description: 'Pública' })
+  @ValidateIf((dto: UpdateRestaurantProfileDto) => dto.publicSector !== undefined)
+  @Transform(trim)
+  @IsString({ message: REQUIRED_MESSAGE })
+  @MinLength(1, { message: 'Ingresa el sector.' })
+  @MaxLength(120, { message: 'El sector admite máximo 120 caracteres.' })
+  publicSector?: string
+
+  @ApiPropertyOptional({ example: 'Cra. 14 #20-10', maxLength: 200, description: 'Privada' })
+  @ValidateIf((dto: UpdateRestaurantProfileDto) => dto.operationalAddress !== undefined)
+  @Transform(trim)
+  @IsString({ message: REQUIRED_MESSAGE })
+  @MinLength(1, { message: 'Ingresa la dirección operativa.' })
+  @MaxLength(200, { message: 'La dirección admite máximo 200 caracteres.' })
+  operationalAddress?: string
+
+  @ApiPropertyOptional({
+    example: 4.5339,
+    description: 'Con longitude (máx. 6 decimales). Cambia la distancia de los domicilios futuros.',
+  })
+  @ValidateIf(
+    (dto: UpdateRestaurantProfileDto) => dto.latitude !== undefined || dto.longitude !== undefined,
+  )
+  @IsDefined({ message: COORDINATES_MESSAGE })
+  @IsNumber(
+    { maxDecimalPlaces: 6, allowNaN: false, allowInfinity: false },
+    { message: 'La latitud debe ser un número (máx. 6 decimales).' },
+  )
+  @Min(-90, { message: 'La latitud debe estar entre -90 y 90.' })
+  @Max(90, { message: 'La latitud debe estar entre -90 y 90.' })
+  latitude?: number
+
+  @ApiPropertyOptional({ example: -75.6811, description: 'Con latitude' })
+  @ValidateIf(
+    (dto: UpdateRestaurantProfileDto) => dto.latitude !== undefined || dto.longitude !== undefined,
+  )
+  @IsDefined({ message: COORDINATES_MESSAGE })
+  @IsNumber(
+    { maxDecimalPlaces: 6, allowNaN: false, allowInfinity: false },
+    { message: 'La longitud debe ser un número (máx. 6 decimales).' },
+  )
+  @Min(-180, { message: 'La longitud debe estar entre -180 y 180.' })
+  @Max(180, { message: 'La longitud debe estar entre -180 y 180.' })
+  longitude?: number
 }

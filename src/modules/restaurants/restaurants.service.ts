@@ -6,8 +6,10 @@ import {
   type ListRestaurantsQueryDto,
   PublicRestaurantDto,
   RestaurantProfileDto,
-  type UpdateRestaurantRulesDto,
+  type UpdateRestaurantProfileDto,
 } from './dto/restaurant.dto.js'
+import type { ImageUploadDto, ImageUploadRequestDto } from './images/image.dto.js'
+import { RestaurantImagesService } from './images/restaurant-images.service.js'
 import { NO_RATING } from './dto/rating.dto.js'
 import type { ServicesResponseDto, UpdateServicesDto } from './dto/services.dto.js'
 import { Restaurant } from './entities/restaurant.entity.js'
@@ -25,6 +27,7 @@ export class RestaurantsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly services: RestaurantServicesRepository,
     private readonly ratings: RestaurantRatingsRepository,
+    private readonly images: RestaurantImagesService,
   ) {}
 
   // ---- Catálogo público ----
@@ -45,8 +48,10 @@ export class RestaurantsService {
     const [rows, total] = await builder.getManyAndCount()
     const ratings = await this.ratings.forRestaurants(rows.map((row) => row.id))
     return {
-      items: rows.map((row) =>
-        PublicRestaurantDto.from(row as RestaurantWithCity, ratings.get(row.id) ?? NO_RATING),
+      items: await this.images.resolveAll(
+        rows.map((row) =>
+          PublicRestaurantDto.from(row as RestaurantWithCity, ratings.get(row.id) ?? NO_RATING),
+        ),
       ),
       total,
       limit: query.limit,
@@ -64,9 +69,11 @@ export class RestaurantsService {
       relations: { city: true },
     })
     if (!restaurant) throw RestaurantErrors.notFound()
-    return PublicRestaurantDto.from(
-      restaurant as RestaurantWithCity,
-      await this.ratings.forRestaurant(restaurant.id),
+    return this.images.resolveOne(
+      PublicRestaurantDto.from(
+        restaurant as RestaurantWithCity,
+        await this.ratings.forRestaurant(restaurant.id),
+      ),
     )
   }
 
@@ -74,18 +81,37 @@ export class RestaurantsService {
 
   async getProfile(ownerUserId: string): Promise<RestaurantProfileDto> {
     const restaurant = await this.findOwned(ownerUserId)
-    return RestaurantProfileDto.from(restaurant, await this.ratings.forRestaurant(restaurant.id))
+    return this.images.resolveOne(
+      RestaurantProfileDto.from(restaurant, await this.ratings.forRestaurant(restaurant.id)),
+    )
   }
 
-  async updateRules(
+  /** URL firmada para subir una imagen del restaurante, de un producto o de una promoción. */
+  async imageUpload(ownerUserId: string, dto: ImageUploadRequestDto): Promise<ImageUploadDto> {
+    const restaurant = await this.findOwned(ownerUserId)
+    return this.images.uploadUrl(restaurant.id, dto)
+  }
+
+  /** Perfil y reglas de programación. Solo cambia lo enviado; el slug no cambia (D-30). */
+  async updateProfile(
     ownerUserId: string,
-    dto: UpdateRestaurantRulesDto,
+    dto: UpdateRestaurantProfileDto,
   ): Promise<RestaurantProfileDto> {
     const restaurant = await this.findOwned(ownerUserId)
+    await this.images.assertUsable(restaurant.id, dto.imageUrl)
     const changes: Partial<Restaurant> = {}
     if (dto.minNoticeMinutes !== undefined) changes.minNoticeMinutes = dto.minNoticeMinutes
     if (dto.maxScheduleDays !== undefined) changes.maxScheduleDays = dto.maxScheduleDays
     if (dto.capacityPerSlot !== undefined) changes.capacityPerSlot = dto.capacityPerSlot
+    if (dto.name !== undefined) changes.name = dto.name
+    if (dto.description !== undefined) changes.description = dto.description
+    if (dto.imageUrl !== undefined) changes.imageUrl = dto.imageUrl
+    if (dto.publicSector !== undefined) changes.publicSector = dto.publicSector
+    if (dto.operationalAddress !== undefined) changes.operationalAddress = dto.operationalAddress
+    if (dto.latitude !== undefined && dto.longitude !== undefined) {
+      changes.latitude = dto.latitude.toFixed(6)
+      changes.longitude = dto.longitude.toFixed(6)
+    }
     if (Object.keys(changes).length) {
       await this.restaurants.update({ id: restaurant.id }, changes)
     }

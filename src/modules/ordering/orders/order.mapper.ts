@@ -1,3 +1,4 @@
+import type { Delivery } from '../../logistics/entities/delivery.entity.js'
 import { qrPayload } from '../../logistics/qr/order-qr.js'
 import type { OrderPaymentStatusDto } from '../../payments/dto/payment.dto.js'
 import type {
@@ -7,13 +8,14 @@ import type {
   OrderEventDto,
   OrderItemDto,
   OrderCourierDto,
+  OrderDestinationDto,
   RestaurantOrderDeliveryDto,
   RestaurantOrderDetailDto,
   RestaurantOrderSummaryDto,
 } from '../dto/order.dto.js'
 import type { CustomerOrder } from '../entities/customer-order.entity.js'
 import type { OrderEvent } from '../entities/order-event.entity.js'
-import { STATUS_LABEL } from '../order-state-machine.js'
+import { allowedTransitions, STATUS_LABEL } from '../order-state-machine.js'
 
 /** Relaciones que necesitan los DTO de pedido. */
 export const ORDER_RELATIONS = {
@@ -48,6 +50,7 @@ export function toCustomerOrderSummary(order: CustomerOrder): CustomerOrderSumma
     checkoutId: order.checkoutId,
     status: order.status,
     statusLabel: STATUS_LABEL[order.status],
+    allowedTransitions: allowedTransitions(order.status, 'CUSTOMER'),
     restaurant: { id: restaurant.id, slug: restaurant.slug, name: restaurant.name },
     scheduledFor: scheduledFor(order),
     prepEstimateMinutes: order.prepEstimateMinutes,
@@ -81,6 +84,13 @@ export function toCustomerOrderDetail(
     items: toItems(order),
     history: toHistory(events.filter((event) => !ADMIN_ONLY_EVENTS.has(event.eventType))),
     delivery: toCustomerDelivery(order),
+    destination: order.delivery
+      ? {
+          ...destinationOf(order.delivery),
+          latitude: order.delivery.latitude,
+          longitude: order.delivery.longitude,
+        }
+      : null,
   }
 }
 
@@ -93,6 +103,7 @@ export function toRestaurantOrderSummary(
     orderNumber: order.orderNumber,
     status: order.status,
     statusLabel: STATUS_LABEL[order.status],
+    allowedTransitions: allowedTransitions(order.status, 'RESTAURANT'),
     customer: { name: customerName },
     scheduledFor: scheduledFor(order),
     prepEstimateMinutes: order.prepEstimateMinutes,
@@ -121,6 +132,7 @@ export function toRestaurantOrderDetail(
       ),
     ),
     delivery: toRestaurantDelivery(order),
+    destination: order.delivery ? destinationOf(order.delivery) : null,
   }
 }
 
@@ -161,6 +173,13 @@ function toHistory(events: readonly OrderEvent[]): OrderEventDto[] {
     at: event.createdAt.toISOString(),
   }))
 }
+
+const destinationOf = (delivery: Delivery): OrderDestinationDto => ({
+  label: delivery.addressLabel,
+  addressLine: delivery.addressLine,
+  sector: delivery.sector,
+  reference: delivery.reference,
+})
 
 const courierOf = (order: CustomerOrder): OrderCourierDto | null => {
   const name = order.delivery?.courier?.user?.fullName

@@ -134,9 +134,9 @@ export class S3ObjectStorage
     }
   }
 
-  presignDownload(key: string): Promise<string> {
+  presignDownload(key: string, expiresInSeconds?: number): Promise<string> {
     return getSignedUrl(this.signer, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
-      expiresIn: this.downloadTtlSeconds,
+      expiresIn: expiresInSeconds ?? this.downloadTtlSeconds,
     })
   }
 

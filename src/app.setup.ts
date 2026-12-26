@@ -2,6 +2,9 @@ import { ConfigService } from '@nestjs/config'
 import type { NestExpressApplication } from '@nestjs/platform-express'
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger'
 import { Logger } from 'nestjs-pino'
+import { ApiErrorResponseDto } from './common/errors/api-error.dto.js'
+import { withErrorSchema } from './common/errors/openapi-errors.js'
+import { clientIpMiddleware } from './common/http/client-ip.js'
 import { REQUEST_ID_HEADER } from './common/logging/logger.options.js'
 import type { Env } from './config/env.schema.js'
 
@@ -19,6 +22,8 @@ export function configureApp<T extends NestExpressApplication>(app: T): T {
   app.disable('x-powered-by')
   // Detrás de un proxy, la IP real del cliente (rate limiting y sesiones) sale de X-Forwarded-For.
   app.set('trust proxy', config.get('TRUST_PROXY', { infer: true }))
+  // Antes que el logger y las rutas: resuelve la IP real y retira el secreto del intermediario.
+  app.use(clientIpMiddleware(config.get('TRUSTED_PROXY_SECRET', { infer: true })))
   app.setGlobalPrefix(API_PREFIX)
   app.enableCors({
     origin: config.get('CORS_ORIGINS', { infer: true }),
@@ -35,7 +40,11 @@ export function configureApp<T extends NestExpressApplication>(app: T): T {
     .setVersion(API_PREFIX)
     .addBearerAuth()
     .build()
-  SwaggerModule.setup(DOCS_PATH, app, () => SwaggerModule.createDocument(app, document))
+  SwaggerModule.setup(DOCS_PATH, app, () =>
+    withErrorSchema(
+      SwaggerModule.createDocument(app, document, { extraModels: [ApiErrorResponseDto] }),
+    ),
+  )
 
   return app
 }
