@@ -8,9 +8,67 @@ domiciliarios y un administrador. NestJS + TypeORM + PostgreSQL.
   [decisiones arquitectónicas](docs/database/05-decisiones-arquitectonicas.md).
 - Plan de trabajo, fases, endpoints y decisiones pendientes: [`spec/plan-backend.md`](spec/plan-backend.md).
 
-Estado: **Fase 7 (pagos) terminada con el simulador de la pasarela**; D-4, D-5, D-8, D-9, D-11 y
-D-12 a D-16 están implementadas de forma provisional (ver [§9 del plan](spec/plan-backend.md)). El
-adaptador de Wompi no está verificado contra el sandbox. Existen:
+## Inicio rápido: levantar el proyecto completo (API + frontend)
+
+Requisitos: Docker Desktop abierto, Node.js 24 y Git. Los dos repositorios van uno al lado del
+otro:
+
+```text
+Corrientaso/
+├── corrientazo-api/   # este repositorio (NestJS)
+└── corrientazo/       # el frontend (Next.js)
+```
+
+**1. Secreto compartido (opcional, recomendado).** Genera un valor aleatorio de 32 o más
+caracteres, por ejemplo con
+`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Ponlo en
+`corrientazo-api/.env` como `TRUSTED_PROXY_SECRET=<valor>`, y el mismo valor en el `.env.local`
+del frontend (paso 3). Con él, los límites del login se aplican a cada navegador. Sin él, todo
+funciona igual en local, pero la API ve a todos los usuarios con la IP del servidor de Next.
+
+**2. API, base de datos y almacenamiento.** En `corrientazo-api/`:
+
+```bash
+docker compose up -d --build
+curl http://localhost:3001/v1/health   # responde 200 cuando la API está lista
+```
+
+La primera vez tarda unos minutos, porque construye la imagen. Al arrancar, aplica las
+migraciones y crea los datos de demostración ([cuentas](#cuentas-de-demostración)).
+
+**3. Frontend.** En `corrientazo/`:
+
+```bash
+corepack pnpm install --frozen-lockfile
+cp .env.example .env.local
+corepack pnpm dev
+```
+
+En `.env.local` deja `NEXT_PUBLIC_API_URL=http://localhost:3001/v1` y descomenta
+`NEXT_PUBLIC_PAYMENT_SIMULATOR=true` para pagar con el simulador. Pon `TRUSTED_PROXY_SECRET` si
+hiciste el paso 1. Si no tienes las claves de Google, comenta `NEXT_PUBLIC_GOOGLE_CLIENT_ID` y
+`NEXT_PUBLIC_GOOGLE_MAPS_EMBED_KEY`: no se podrá entrar con Google y los mapas no cargarán, pero
+el resto funciona. El Client ID de Google debe ser el mismo que `GOOGLE_CLIENT_ID` en
+`corrientazo-api/.env`.
+
+**4. Probar.** Abre http://localhost:3000 y entra con cualquiera de las
+[cuentas de demostración](#cuentas-de-demostración); todas usan la clave `Demo123!`.
+
+**Apagar y reiniciar:**
+
+- Detener el frontend: `Ctrl+C` en la terminal de `pnpm dev`.
+- Detener la API conservando los datos: `docker compose down` en `corrientazo-api/`.
+- Volver a dejar solo los datos de demostración, lo que borra cuentas, pedidos e imágenes
+  creados al probar: `docker compose down -v` y luego `docker compose up -d --build`.
+
+Sin proveedor de correo, los correos de verificación y de recuperación de clave no se envían. Con
+`MAIL_DEV_LOG_LINKS=true` en `corrientazo-api/.env`, sus enlaces se escriben en el log de la API:
+`docker compose logs -f api`.
+
+Estado: **Fases 0 a 8 terminadas y el frontend integrado (Fase 9)**, con los pagos en el simulador
+de la pasarela. D-2, D-4, D-5, D-8, D-9, D-11 y D-12 a D-32 están implementadas de forma provisional
+(ver [§9 del plan](spec/plan-backend.md)). El adaptador de Wompi no está verificado contra el
+sandbox. Existen:
 
 - `GET /v1/health`, la autenticación (`/v1/auth/*`) y el perfil propio (`/v1/me`);
 - la invitación de proveedores (`/v1/admin/users/invitations`);
@@ -25,8 +83,10 @@ adaptador de Wompi no está verificado contra el sandbox. Existen:
   seguimiento en vivo y la administración de domiciliarios y empresas (`/v1/admin/*`);
 - los pagos: cobro único por compra con Wompi (o el simulador), webhook, recaudo manual,
   reembolsos y expiración (`/v1/webhooks/wompi`, `/v1/admin/checkouts`, `/v1/admin/refunds`).
+- las finanzas y liquidaciones (`/v1/admin/payouts`, `/v1/admin/metrics`, `/v1/admin/commission-rules`), las reseñas con fotos
+  y las notificaciones (`/v1/reviews`, `/v1/notifications`).
 
-El resto de módulos llega en las fases siguientes.
+Falta la Fase 10 (despliegue a producción).
 
 ## Autenticación
 
@@ -576,11 +636,41 @@ Los puertos y credenciales locales se pueden cambiar con un `.env` (ver `docker-
 `docker compose down` detiene todo y conserva los datos; `docker compose down -v` también borra
 los volúmenes.
 
-Cuentas de demostración (todas con la clave `Demo123!`): `cliente@corrientazo.demo`,
-`restaurante@corrientazo.demo`, `domiciliario@corrientazo.demo`, `admin@corrientazo.demo`, entre
-otras (ver [`demo-data.ts`](src/database/seeds/demo-data.ts)). Camila (`cliente@`) tiene tres
-pedidos de demostración en Cocina de Doña María: entregado, en preparación y pendiente de pago
-(`seed-orders.ts`, solo con `npm run seed` o `SEED_DEMO_DATA=true`; las pruebas no los siembran).
+### Cuentas de demostración
+
+Son las únicas 15 cuentas que se crean, todas con la clave `Demo123!`
+(ver [`demo-data.ts`](src/database/seeds/demo-data.ts)):
+
+| Rol                | Correo                           | Quién / qué                  |
+| ------------------ | -------------------------------- | ---------------------------- |
+| Cliente            | `cliente@corrientazo.demo`       | Camila Ramírez (con pedidos) |
+| Cliente            | `laura@corrientazo.demo`         | Laura Gómez                  |
+| Cliente            | `mariana@corrientazo.demo`       | Mariana Torres               |
+| Cliente            | `juan.c@corrientazo.demo`        | Juan Camilo                  |
+| Restaurante        | `restaurante@corrientazo.demo`   | Cocina de Doña María         |
+| Restaurante        | `restaurante2@corrientazo.demo`  | El Fogón de la Abuela        |
+| Restaurante        | `restaurante3@corrientazo.demo`  | Sazón del Barrio             |
+| Restaurante        | `restaurante4@corrientazo.demo`  | La Olla de Doña Luz          |
+| Restaurante        | `restaurante5@corrientazo.demo`  | El Buen Almuerzo             |
+| Restaurante        | `restaurante6@corrientazo.demo`  | Desayunos de Casa            |
+| Domiciliario       | `domiciliario@corrientazo.demo`  | Juan David                   |
+| Domiciliario       | `domiciliario2@corrientazo.demo` | Andrea López                 |
+| Domiciliario       | `moto3@corrientazo.demo`         | Carlos Ruiz                  |
+| Domiciliario       | `moto4@corrientazo.demo`         | Diana Torres                 |
+| Superadministrador | `admin@corrientazo.demo`         | Santiago Admin               |
+
+Camila (`cliente@`) tiene tres pedidos de demostración en Cocina de Doña María: entregado, en
+preparación y pendiente de pago (`seed-orders.ts`, solo con `npm run seed` o
+`SEED_DEMO_DATA=true`; las pruebas no los siembran).
+
+Las cuentas que se registren mientras pruebas quedan guardadas en el volumen de Docker. Para
+volver a dejar solo estas 15, borra los volúmenes y levanta de nuevo (también borra las imágenes
+subidas a MinIO):
+
+```bash
+docker compose down -v
+docker compose up -d --build
+```
 
 ## Desarrollo local (API fuera de Docker)
 
