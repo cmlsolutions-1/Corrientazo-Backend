@@ -11,6 +11,12 @@ describe('NotificationMessages', () => {
     expect(M.statusChanged('COR-1', 'DELIVERED')).toBe('COR-1 fue entregado. Ya puedes reseñarlo.')
     expect(M.courierAssigned('COR-1', 'AUTO')).toBe('Te asignamos automáticamente el pedido COR-1.')
     expect(M.courierAssigned('COR-1', 'ADMIN')).toBe('Te asignaron el pedido COR-1')
+    expect(M.courierAssigned('COR-1', 'ADMIN', 'La Sazón')).toBe(
+      'Te asignaron el pedido COR-1. Ya está listo: recógelo en La Sazón.',
+    )
+    expect(M.readyForPickup('COR-1', 'La Sazón')).toBe(
+      'COR-1 está listo. Ya puedes recogerlo en La Sazón.',
+    )
     expect(M.deliveryFailed('COR-1', 'El cliente rechazó recibir el pedido')).toBe(
       'COR-1: entrega no completada (El cliente rechazó recibir el pedido). Caso pendiente de revisión.',
     )
@@ -38,6 +44,7 @@ describe('NotificationMessages', () => {
 describe('statusChangeRecipients', () => {
   it('el cliente recibe los cambios que no hizo él', () => {
     expect(statusChangeRecipients('CONFIRMED', 'RESTAURANT')).toEqual(['CUSTOMER'])
+    expect(statusChangeRecipients('READY', 'RESTAURANT')).toEqual(['CUSTOMER', 'COURIER'])
     expect(statusChangeRecipients('ON_THE_WAY', 'COURIER')).toEqual(['CUSTOMER'])
     expect(statusChangeRecipients('REJECTED', 'RESTAURANT')).toEqual(['CUSTOMER'])
   })

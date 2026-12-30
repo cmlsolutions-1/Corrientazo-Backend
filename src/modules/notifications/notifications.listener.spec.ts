@@ -23,7 +23,14 @@ import { Restaurant } from '../restaurants/entities/restaurant.entity.js'
 import { NotificationsListener } from './notifications.listener.js'
 import type { NotificationsService } from './notifications.service.js'
 
-const ORDER = { id: 'o1', orderNumber: 'COR-1', restaurantId: 'r1', customerId: 'c1' }
+const ORDER = {
+  id: 'o1',
+  orderNumber: 'COR-1',
+  restaurantId: 'r1',
+  customerId: 'c1',
+  status: 'CONFIRMED',
+  restaurant: { id: 'r1', name: 'Cocina de Doña María' },
+}
 
 function setup(activeOrderNumbers: string[] = ['COR-7', 'COR-8']) {
   const queryBuilder = {
@@ -49,6 +56,7 @@ function setup(activeOrderNumbers: string[] = ['COR-7', 'COR-8']) {
       {
         findOne: vi.fn().mockResolvedValue({
           orderId: 'o1',
+          courierId: 'd1',
           courier: { id: 'd1', userId: 'courier-user', user: { fullName: 'Juan David' } },
         }),
       },
@@ -220,6 +228,64 @@ describe('NotificationsListener', () => {
     )
     expect(drafts(notify)).toEqual([
       { userId: 'owner', orderId: 'o1', message: 'COR-1: Cancelado' },
+    ])
+  })
+
+  it('READY → cliente y domiciliario asignado, con dónde recogerlo', async () => {
+    const { listener, notify } = setup()
+    await listener.onStatusChanged(
+      new OrderStatusChangedEvent(
+        'o1',
+        'COR-1',
+        'c1',
+        'r1',
+        'PREPARING',
+        'READY',
+        'owner',
+        'RESTAURANT',
+      ),
+    )
+    expect(drafts(notify)).toEqual([
+      { userId: 'c1', orderId: 'o1', message: 'COR-1: Listo para recoger' },
+      {
+        userId: 'courier-user',
+        orderId: 'o1',
+        message: 'COR-1 está listo. Ya puedes recogerlo en Cocina de Doña María.',
+      },
+    ])
+  })
+
+  it('READY sin domiciliario asignado: solo el cliente', async () => {
+    const { listener, notify, repos } = setup()
+    repos.get(Delivery)!.findOne.mockResolvedValue({ orderId: 'o1', courierId: null })
+    await listener.onStatusChanged(
+      new OrderStatusChangedEvent(
+        'o1',
+        'COR-1',
+        'c1',
+        'r1',
+        'PREPARING',
+        'READY',
+        'owner',
+        'RESTAURANT',
+      ),
+    )
+    expect(drafts(notify)).toEqual([
+      { userId: 'c1', orderId: 'o1', message: 'COR-1: Listo para recoger' },
+    ])
+  })
+
+  it('asignado con el pedido ya listo: el aviso dice dónde recogerlo', async () => {
+    const { listener, notify, repos } = setup()
+    repos.get(CustomerOrder)!.findOne.mockResolvedValue({ ...ORDER, status: 'READY' })
+    await listener.onCourierAssigned(new CourierAssignedEvent('o1', 'd1', 'AUTO'))
+    expect(drafts(notify)).toEqual([
+      {
+        userId: 'courier-user',
+        orderId: 'o1',
+        message:
+          'Te asignamos automáticamente el pedido COR-1. Ya está listo: recógelo en Cocina de Doña María.',
+      },
     ])
   })
 

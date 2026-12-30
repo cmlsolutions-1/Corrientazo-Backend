@@ -66,7 +66,10 @@ describe('Notificaciones (e2e)', () => {
     await expectMessages('restaurant', order.id, [
       `Nuevo pedido ${n}; domiciliario asignado: Juan David.`,
     ])
-    await expectMessages('courier', order.id, [`Te asignamos automáticamente el pedido ${n}.`])
+    await expectMessages('courier', order.id, [
+      `Te asignamos automáticamente el pedido ${n}.`,
+      `${n} está listo. Ya puedes recogerlo en Cocina de Doña María.`,
+    ])
     await expectMessages('camila', order.id, [
       `${n}: pago aprobado.`,
       `${n}: Confirmado`,
@@ -79,6 +82,32 @@ describe('Notificaciones (e2e)', () => {
     for (const who of ['laura', 'restaurant2', 'courier2', 'admin'] as const) {
       expect(await messagesOf(who, order.id)).toEqual([])
     }
+  })
+
+  it('listo sin aceptar y reasignado después: cada domiciliario sabe que ya puede recogerlo', async () => {
+    const order = await flow.paidOrder()
+    const n = order.orderNumber
+    for (const to of ['CONFIRMED', 'PREPARING', 'READY']) {
+      await http()
+        .post(`/v1/restaurant/me/orders/${order.id}/transitions`)
+        .set(auth('restaurant'))
+        .send({ to })
+        .expect(200)
+    }
+    // Aún no aceptó la asignación: igual recibe el aviso.
+    await expectMessages('courier', order.id, [
+      `Te asignamos automáticamente el pedido ${n}.`,
+      `${n} está listo. Ya puedes recogerlo en Cocina de Doña María.`,
+    ])
+    await flow.sql('UPDATE courier SET available = true WHERE id = $1', [D2])
+    await http()
+      .put(`/v1/admin/orders/${order.id}/courier`)
+      .set(auth('admin'))
+      .send({ courierId: D2 })
+      .expect(200)
+    await expectMessages('courier2', order.id, [
+      `Te asignaron el pedido ${n}. Ya está listo: recógelo en Cocina de Doña María.`,
+    ])
   })
 
   it('cancelación del cliente: avisa al restaurante y libera al domiciliario', async () => {

@@ -564,7 +564,9 @@ Para usar Wompi de verdad: `PAYMENT_GATEWAY=wompi`, las cuatro llaves `WOMPI_*` 
   nuevo → restaurante, cuando el pago queda aprobado (D-15); reseña nueva → restaurante; cambios de
   estado → cliente (y el restaurante si otro cancela; la cancelación por pago vencido, solo al
   cliente); rechazo sin otro domiciliario y suspensión con pedidos en curso (D-20) → superadmins; asignación y
-  liberación → domiciliario; NO_RECIBIDO → cliente, restaurante y superadmins; pago aprobado o no
+  liberación → domiciliario; pedido listo (READY) → también el domiciliario asignado, haya aceptado
+  o no ("COR-x está listo. Ya puedes recogerlo en …"; si se asigna con el pedido ya listo, el aviso
+  de asignación lo dice); NO_RECIBIDO → cliente, restaurante y superadmins; pago aprobado o no
   aprobado → cliente; liquidación pagada → proveedor. Nadie recibe aviso de lo que hizo él mismo. Si
   guardar el aviso falla, se registra en el log y el pedido no se revierte. Sin push, correo ni
   websockets: el frontend consulta `/notifications`.

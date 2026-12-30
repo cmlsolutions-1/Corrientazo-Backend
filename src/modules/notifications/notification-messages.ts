@@ -24,10 +24,27 @@ export const NotificationMessages = {
     return `${orderNumber}: ${STATUS_LABEL[to]}`
   },
 
-  courierAssigned: (orderNumber: string, source: AssignmentSource) =>
-    source === 'AUTO'
-      ? `Te asignamos automáticamente el pedido ${orderNumber}.`
-      : `Te asignaron el pedido ${orderNumber}`,
+  /**
+   * `readyAt`: nombre del restaurante si el pedido ya está READY (reasignado después de que el
+   * restaurante lo dejó listo): el domiciliario nuevo debe ir a recogerlo ya.
+   */
+  courierAssigned: (
+    orderNumber: string,
+    source: AssignmentSource,
+    readyAt: string | null = null,
+  ) => {
+    const base =
+      source === 'AUTO'
+        ? `Te asignamos automáticamente el pedido ${orderNumber}.`
+        : `Te asignaron el pedido ${orderNumber}`
+    if (!readyAt) return base
+    const sentence = base.endsWith('.') ? base : `${base}.`
+    return `${sentence} Ya está listo: recógelo en ${readyAt}.`
+  },
+
+  /** Al domiciliario asignado (haya aceptado o no) cuando el restaurante deja el pedido listo. */
+  readyForPickup: (orderNumber: string, restaurantName: string) =>
+    `${orderNumber} está listo. Ya puedes recogerlo en ${restaurantName}.`,
 
   courierUnassigned: (orderNumber: string) => `Ya no tienes asignado el pedido ${orderNumber}.`,
 
@@ -61,7 +78,7 @@ export const NotificationMessages = {
 /** Cuántos números de pedido se listan en un aviso de suspensión (el texto tiene un límite). */
 const MAX_LISTED = 15
 
-export type StatusRecipient = 'CUSTOMER' | 'RESTAURANT'
+export type StatusRecipient = 'CUSTOMER' | 'RESTAURANT' | 'COURIER'
 
 /**
  * A quién se avisa un cambio de estado. Nadie recibe aviso de lo que hizo él mismo:
@@ -69,6 +86,8 @@ export type StatusRecipient = 'CUSTOMER' | 'RESTAURANT'
  *   el motivo, al cliente, al restaurante y a los superadmins.
  * - El restaurante, de una cancelación que no hizo él (hallazgo 8), salvo la del sistema. Al domiciliario se le avisa
  *   por `delivery.courier-unassigned` (D-6).
+ * - El domiciliario asignado, cuando el pedido pasa a READY (con `readyForPickup`, no con el texto
+ *   del cliente); si no hay domiciliario, nadie más (el admin ya tiene el aviso de D-5).
  */
 export function statusChangeRecipients(to: OrderStatus, actorRole: ActorRole): StatusRecipient[] {
   if (to === 'NOT_RECEIVED') return []
@@ -78,5 +97,6 @@ export function statusChangeRecipients(to: OrderStatus, actorRole: ActorRole): S
   const recipients: StatusRecipient[] = []
   if (actorRole !== 'CUSTOMER') recipients.push('CUSTOMER')
   if (to === 'CANCELLED' && actorRole !== 'RESTAURANT') recipients.push('RESTAURANT')
+  if (to === 'READY' && actorRole !== 'COURIER') recipients.push('COURIER')
   return recipients
 }

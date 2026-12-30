@@ -65,6 +65,11 @@ export class NotificationsListener {
       const message = Messages.statusChanged(event.orderNumber, event.to, event.reason)
       const drafts: NotificationDraft[] = []
       for (const recipient of statusChangeRecipients(event.to, event.actorRole)) {
+        if (recipient === 'COURIER') {
+          const ready = await this.readyNotice(event.orderId, event.orderNumber)
+          if (ready) drafts.push(ready)
+          continue
+        }
         const userId =
           recipient === 'CUSTOMER'
             ? event.customerId
@@ -78,12 +83,22 @@ export class NotificationsListener {
   @OnEvent(DELIVERY_EVENTS.courierAssigned)
   onCourierAssigned(event: CourierAssignedEvent): Promise<void> {
     return this.safely(DELIVERY_EVENTS.courierAssigned, event.orderId, async () => {
-      const [userId, orderNumber] = await Promise.all([
+      const [userId, order] = await Promise.all([
         this.courierUser(event.courierId),
-        this.orderNumber(event.orderId),
+        this.dataSource.getRepository(CustomerOrder).findOne({
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            restaurant: { id: true, name: true },
+          },
+          where: { id: event.orderId },
+          relations: { restaurant: true },
+        }),
       ])
-      if (!userId || !orderNumber) return []
-      const message = Messages.courierAssigned(orderNumber, event.source)
+      if (!userId || !order) return []
+      const readyAt = order.status === 'READY' ? (order.restaurant?.name ?? null) : null
+      const message = Messages.courierAssigned(order.orderNumber, event.source, readyAt)
       return [{ userId, orderId: event.orderId, message }]
     })
   }
@@ -307,6 +322,28 @@ export class NotificationsListener {
       .getRepository(Restaurant)
       .findOne({ select: { id: true, ownerUserId: true }, where: { id: restaurantId } })
     return restaurant?.ownerUserId ?? null
+  }
+
+  /** "Listo para recoger" al domiciliario asignado ahora (si lo hay), haya aceptado o no. */
+  private async readyNotice(
+    orderId: string,
+    orderNumber: string,
+  ): Promise<NotificationDraft | null> {
+    const delivery = await this.dataSource.getRepository(Delivery).findOne({
+      select: { orderId: true, courierId: true },
+      where: { orderId },
+    })
+    if (!delivery?.courierId) return null
+    const [userId, order] = await Promise.all([
+      this.courierUser(delivery.courierId),
+      this.dataSource.getRepository(CustomerOrder).findOne({
+        select: { id: true, restaurant: { id: true, name: true } },
+        where: { id: orderId },
+        relations: { restaurant: true },
+      }),
+    ])
+    if (!userId || !order?.restaurant) return null
+    return { userId, orderId, message: Messages.readyForPickup(orderNumber, order.restaurant.name) }
   }
 
   private async courierUser(courierId: string): Promise<string | null> {
