@@ -1,6 +1,14 @@
 import type { Delivery } from '../../logistics/entities/delivery.entity.js'
 import { qrPayload } from '../../logistics/qr/order-qr.js'
-import type { OrderPaymentStatusDto } from '../../payments/dto/payment.dto.js'
+import type {
+  OrderPaymentStatusDto,
+  ProviderOrderPaymentDto,
+} from '../../payments/dto/payment.dto.js'
+import {
+  isOrderPaid,
+  PROVIDER_PAYMENT_LABEL,
+  providerPaymentStatus,
+} from '../../payments/payment-state.js'
 import type {
   CustomerOrderDeliveryDto,
   CustomerOrderDetailDto,
@@ -13,7 +21,7 @@ import type {
   RestaurantOrderDetailDto,
   RestaurantOrderSummaryDto,
 } from '../dto/order.dto.js'
-import type { CustomerOrder } from '../entities/customer-order.entity.js'
+import type { CustomerOrder, OrderStatus } from '../entities/customer-order.entity.js'
 import type { OrderEvent } from '../entities/order-event.entity.js'
 import { allowedTransitions, STATUS_LABEL } from '../order-state-machine.js'
 
@@ -35,7 +43,12 @@ export const ORDER_RELATIONS = {
 const ADMIN_ONLY_EVENTS: ReadonlySet<OrderEvent['eventType']> = new Set([
   'PAYOUT_AUTHORIZED',
   'PAYOUT_PAID',
+  // D-5: quién rechazó la asignación y su motivo son del domiciliario y de Corrientazo.
+  'ASSIGNMENT_REJECTED',
 ])
+
+/** Sin pago aprobado, el restaurante no confirma ni prepara (D-15). */
+const REQUIRE_PAYMENT: ReadonlySet<OrderStatus> = new Set(['CONFIRMED', 'PREPARING'])
 
 const itemCount = (order: CustomerOrder) =>
   (order.items ?? []).reduce((sum, item) => sum + item.quantity, 0)
@@ -68,7 +81,7 @@ export function toCustomerOrderSummary(order: CustomerOrder): CustomerOrderSumma
   }
 }
 
-/** Solo para el cliente: el restaurante y el domiciliario no ven el estado del cobro. */
+/** Para el cliente, por concepto. El restaurante ve solo `payment` resumido (D-15). */
 function paymentOf(order: CustomerOrder): OrderPaymentStatusDto | null {
   const food = order.payments?.find((payment) => payment.concept === 'FOOD')
   const delivery = order.payments?.find((payment) => payment.concept === 'DELIVERY')
@@ -103,7 +116,8 @@ export function toRestaurantOrderSummary(
     orderNumber: order.orderNumber,
     status: order.status,
     statusLabel: STATUS_LABEL[order.status],
-    allowedTransitions: allowedTransitions(order.status, 'RESTAURANT'),
+    allowedTransitions: restaurantTransitions(order),
+    payment: restaurantPaymentOf(order),
     customer: { name: customerName },
     scheduledFor: scheduledFor(order),
     prepEstimateMinutes: order.prepEstimateMinutes,
@@ -116,6 +130,18 @@ export function toRestaurantOrderSummary(
   }
 }
 
+function restaurantTransitions(order: CustomerOrder): OrderStatus[] {
+  const paid = isOrderPaid(order.payments ?? [])
+  return allowedTransitions(order.status, 'RESTAURANT').filter(
+    (to) => paid || !REQUIRE_PAYMENT.has(to),
+  )
+}
+
+function restaurantPaymentOf(order: CustomerOrder): ProviderOrderPaymentDto {
+  const status = providerPaymentStatus(order.payments ?? [])
+  return { status, label: PROVIDER_PAYMENT_LABEL[status] }
+}
+
 export function toRestaurantOrderDetail(
   order: CustomerOrder,
   customerName: string,
@@ -124,7 +150,7 @@ export function toRestaurantOrderDetail(
   return {
     ...toRestaurantOrderSummary(order, customerName),
     items: toItems(order),
-    // El cobro es del cliente y de Corrientazo: el restaurante no ve sus cambios (D-15).
+    // El restaurante ve el estado del cobro (`payment`), no sus movimientos (D-15).
     history: toHistory(
       events.filter(
         (event) =>

@@ -5,6 +5,7 @@ import { AppUser } from '../identity/entities/app-user.entity.js'
 import { LogisticsModule } from '../logistics/logistics.module.js'
 import { PaymentsModule } from '../payments/payments.module.js'
 import { RestaurantsModule } from '../restaurants/restaurants.module.js'
+import { CheckoutExpiryTask } from './checkout/checkout-expiry.task.js'
 import { CheckoutController } from './checkout/checkout.controller.js'
 import { CheckoutService } from './checkout/checkout.service.js'
 import { CompositeOrderLifecycleHooks } from './composite-lifecycle.hooks.js'
@@ -45,6 +46,7 @@ import { RestaurantOrdersController } from './orders/restaurant-orders.controlle
     OrdersService,
     OrderTransitionsService,
     OrderEventsLogListener,
+    CheckoutExpiryTask,
     { provide: OrderLifecycleHooks, useClass: CompositeOrderLifecycleHooks },
   ],
   exports: [OrderTransitionsService],

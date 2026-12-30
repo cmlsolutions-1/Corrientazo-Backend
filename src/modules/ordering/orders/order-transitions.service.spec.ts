@@ -30,6 +30,7 @@ function setup(status: OrderStatus | null, affected = 1) {
     transaction: vi.fn((work: (m: typeof manager) => unknown) => work(manager)),
   } as unknown as DataSource
   const hooks = {
+    beforeStatusChange: vi.fn().mockResolvedValue(undefined),
     statusChanged: vi.fn().mockResolvedValue([{ name: 'delivery.x', payload: { orderId: 'o1' } }]),
   }
   const events = { emit: vi.fn() }
@@ -100,6 +101,45 @@ describe('OrderTransitionsService', () => {
       })
     },
   )
+
+  it('si un gancho veta la transición (D-15: sin pago), no se cambia nada ni se emite', async () => {
+    const { service, manager, hooks, events, set } = setup('PENDING')
+    hooks.beforeStatusChange.mockRejectedValueOnce(
+      Object.assign(new Error('sin pago'), { code: 'ORDER_PAYMENT_PENDING' }),
+    )
+    await expect(
+      service.transition('o1', 'CONFIRMED', restaurant, { restaurantId: 'r1' }),
+    ).rejects.toMatchObject({ code: 'ORDER_PAYMENT_PENDING' })
+    expect(set).not.toHaveBeenCalled()
+    expect(manager.insert).not.toHaveBeenCalled()
+    expect(hooks.statusChanged).not.toHaveBeenCalled()
+    expect(events.emit).not.toHaveBeenCalled()
+  })
+
+  it('la cancelación por pago vencido es del sistema: actor NULL y motivo en la historia (D-12)', async () => {
+    const { service, manager, hooks, set } = setup('PENDING')
+    const order = { id: 'o1', status: 'PENDING', version: 3, orderNumber: 'COR-1' }
+    const applied = await service.cancelForExpiredPayment(manager as never, order as never)
+    expect(set).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'CANCELLED', stockReleasedAt: expect.any(Function) }),
+    )
+    expect(manager.insert).toHaveBeenCalledWith(expect.anything(), {
+      orderId: 'o1',
+      eventType: 'STATUS_CHANGED',
+      fromStatus: 'PENDING',
+      toStatus: 'CANCELLED',
+      actorUserId: null,
+      description: 'Estado: Cancelado (el pago no se aprobó a tiempo)',
+    })
+    expect(hooks.statusChanged).toHaveBeenCalledWith(manager, {
+      orderId: 'o1',
+      from: 'PENDING',
+      to: 'CANCELLED',
+      actorUserId: null,
+      reason: 'PAYMENT_EXPIRED',
+    })
+    expect(applied.statusChanged).toMatchObject({ actorRole: 'SYSTEM', reason: 'PAYMENT_EXPIRED' })
+  })
 
   it('un pedido ajeno o inexistente es 404', async () => {
     const { service } = setup(null)

@@ -12,6 +12,7 @@ import type { ImageUploadDto, ImageUploadRequestDto } from './images/image.dto.j
 import { RestaurantImagesService } from './images/restaurant-images.service.js'
 import { NO_RATING } from './dto/rating.dto.js'
 import type { ServicesResponseDto, UpdateServicesDto } from './dto/services.dto.js'
+import type { MealService } from './entities/restaurant-meal-service.entity.js'
 import { Restaurant } from './entities/restaurant.entity.js'
 import { RestaurantRatingsRepository } from './restaurant-ratings.repository.js'
 import { RestaurantServicesRepository } from './restaurant-services.repository.js'
@@ -46,11 +47,19 @@ export class RestaurantsService {
       .limit(query.limit)
     if (query.cityId) builder.andWhere('r.cityId = :cityId', { cityId: query.cityId })
     const [rows, total] = await builder.getManyAndCount()
-    const ratings = await this.ratings.forRestaurants(rows.map((row) => row.id))
+    const ids = rows.map((row) => row.id)
+    const [ratings, active] = await Promise.all([
+      this.ratings.forRestaurants(ids),
+      this.services.activeFor(ids),
+    ])
     return {
       items: await this.images.resolveAll(
         rows.map((row) =>
-          PublicRestaurantDto.from(row as RestaurantWithCity, ratings.get(row.id) ?? NO_RATING),
+          PublicRestaurantDto.from(
+            row as RestaurantWithCity,
+            ratings.get(row.id) ?? NO_RATING,
+            active.get(row.id) ?? [],
+          ),
         ),
       ),
       total,
@@ -73,6 +82,7 @@ export class RestaurantsService {
       PublicRestaurantDto.from(
         restaurant as RestaurantWithCity,
         await this.ratings.forRestaurant(restaurant.id),
+        await this.activeServices(restaurant.id),
       ),
     )
   }
@@ -82,7 +92,11 @@ export class RestaurantsService {
   async getProfile(ownerUserId: string): Promise<RestaurantProfileDto> {
     const restaurant = await this.findOwned(ownerUserId)
     return this.images.resolveOne(
-      RestaurantProfileDto.from(restaurant, await this.ratings.forRestaurant(restaurant.id)),
+      RestaurantProfileDto.from(
+        restaurant,
+        await this.ratings.forRestaurant(restaurant.id),
+        await this.activeServices(restaurant.id),
+      ),
     )
   }
 
@@ -138,6 +152,10 @@ export class RestaurantsService {
       return row.id
     })
     return { services: await this.services.findAll(restaurantId) }
+  }
+
+  private async activeServices(restaurantId: string): Promise<MealService[]> {
+    return (await this.services.activeFor([restaurantId])).get(restaurantId) ?? []
   }
 
   private async findOwned(ownerUserId: string): Promise<RestaurantWithCity> {

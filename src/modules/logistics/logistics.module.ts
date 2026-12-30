@@ -15,6 +15,7 @@ import { CourierProfileService } from './courier/courier-profile.service.js'
 import { CourierController } from './courier/courier.controller.js'
 import { DeliveryLifecycleHooks } from './delivery-lifecycle.hooks.js'
 import { DispatchService } from './dispatch/dispatch.service.js'
+import { DeliveryAssignmentRejection } from './entities/assignment-rejection.entity.js'
 import { CourierCompany } from './entities/courier-company.entity.js'
 import { CourierIncident } from './entities/courier-incident.entity.js'
 import { Courier } from './entities/courier.entity.js'
@@ -36,6 +37,7 @@ import { TrackingService } from './tracking/tracking.service.js'
       Courier,
       CourierIncident,
       Delivery,
+      DeliveryAssignmentRejection,
       CustomerOrder,
       AppUser,
       City,

@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import type { EntityManager, Repository } from 'typeorm'
+import { type EntityManager, In, type Repository } from 'typeorm'
 import { toHourMinute } from '../../common/time/bogota.js'
 import type { MealServiceScheduleDto } from './dto/services.dto.js'
-import { MEAL_SERVICES, RestaurantMealService } from './entities/restaurant-meal-service.entity.js'
+import {
+  MEAL_SERVICES,
+  type MealService,
+  RestaurantMealService,
+} from './entities/restaurant-meal-service.entity.js'
 import { ServiceSchedule } from './entities/service-schedule.entity.js'
 
 /** Lectura y reemplazo de los servicios y franjas de un restaurante. */
@@ -37,6 +41,26 @@ export class RestaurantServicesRepository {
         })),
       }
     })
+  }
+
+  /** Servicios activos de cada restaurante, en el orden de MEAL_SERVICES (D-29). */
+  async activeFor(restaurantIds: readonly string[]): Promise<Map<string, MealService[]>> {
+    const result = new Map(restaurantIds.map((id) => [id, [] as MealService[]]))
+    if (!restaurantIds.length) return result
+    const rows = await this.services.find({
+      select: { id: true, restaurantId: true, mealService: true },
+      where: { restaurantId: In([...restaurantIds]), active: true },
+    })
+    for (const id of restaurantIds) {
+      const active = new Set(
+        rows.filter((row) => row.restaurantId === id).map((r) => r.mealService),
+      )
+      result.set(
+        id,
+        MEAL_SERVICES.filter((service) => active.has(service)),
+      )
+    }
+    return result
   }
 
   /** Reemplaza el estado y las franjas de los servicios enviados (dentro de la transacción). */

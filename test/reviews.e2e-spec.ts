@@ -1,7 +1,7 @@
 import { DEMO_PASSWORD } from '../src/database/seeds/demo-data.js'
 import { demoId } from '../src/database/seeds/demo-id.js'
 import { argon2Hasher, seedDemoData } from '../src/database/seeds/seed-demo-data.js'
-import { orderFlow, P } from './support/order-flow.js'
+import { eventually, orderFlow, P } from './support/order-flow.js'
 import { createTestApp, type TestApp } from './support/test-app.js'
 
 const R1 = demoId('r1')
@@ -43,7 +43,11 @@ interface Rating {
   reviewCount: number
 }
 
-const PNG = Buffer.alloc(256, 7)
+/** 256 bytes con la firma de un PNG: el API revisa el contenido real, no solo el tipo. */
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(248, 7),
+])
 
 describe('Reseñas con fotos (e2e, MinIO real)', () => {
   let testApp: TestApp
@@ -241,6 +245,29 @@ describe('Reseñas con fotos (e2e, MinIO real)', () => {
         [order.id],
       )
       expect(Number(n)).toBe(0)
+    })
+
+    it('un texto subido como image/png se rechaza por su contenido (INVALID_CONTENT)', async () => {
+      const order = await flow.deliveredOrder()
+      const fake = await uploadedPhoto('camila', Buffer.from('hola, no soy una imagen PNG'))
+      const response = await createReview(order.id, { ...valid, photoKeys: [fake] }).expect(422)
+      expect(response.body).toMatchObject({
+        code: 'INVALID_REVIEW_PHOTO',
+        details: { photos: [{ index: 0, reason: 'INVALID_CONTENT' }] },
+      })
+    })
+
+    it('la reseña nueva avisa al restaurante (D-26)', async () => {
+      const order = await flow.deliveredOrder()
+      await createReview(order.id, { ...valid, foodRating: 4 }).expect(201)
+      await eventually(async () => {
+        const [{ n }] = await flow.sql<Array<{ n: string }>>(
+          `SELECT count(*) AS n FROM notification
+           WHERE order_id = $1 AND message = $2`,
+          [order.id, `${order.orderNumber}: recibiste una reseña nueva (comida: 4 de 5).`],
+        )
+        expect(Number(n)).toBe(1)
+      })
     })
   })
 

@@ -30,6 +30,12 @@ export abstract class ObjectStorage {
 
   /** Metadatos del objeto, o `null` si no existe. */
   abstract stat(key: string): Promise<StoredObject | null>
+
+  /**
+   * Los primeros `length` bytes del objeto (menos si es más corto), o `null` si no existe. Sirve
+   * para verificar el contenido real (firma de la imagen) sin descargar el archivo entero.
+   */
+  abstract readPrefix(key: string, length: number): Promise<Uint8Array | null>
 }
 
 /** El almacenamiento no respondió (red, credenciales o bucket): la petición no puede seguir. */

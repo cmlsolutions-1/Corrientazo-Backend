@@ -291,9 +291,11 @@ domiciliarios y tokens por rol. **Cumplida** (`test/logistics.e2e-spec.ts`).
       pagos del pedido a REFUNDED. Sin pago, los conceptos pendientes pasan a REJECTED (D-14).
 - [x] Tarea programada (`@nestjs/schedule`, cada minuto): expira los CHARGE PENDING más viejos que
       `PAYMENT_PENDING_TTL` (VOIDED + `EXPIRED_DETAIL`) con un `UPDATE` condicional, seguro con varias
-      instancias (D-12, D-13).
+      instancias (D-12, D-13). **Reemplazada en la Fase 11** por `CheckoutExpiryTask`
+      (`src/modules/ordering/checkout/checkout-expiry.task.ts`), que además cancela los pedidos.
 - [x] Consultas: el cliente ve `payment` (`food`, `delivery`) en sus pedidos y el cobro en su compra;
-      restaurante y domiciliario no ven nada del cobro; el admin ve al pagador.
+      el domiciliario no ve nada del cobro; el admin ve al pagador. Desde la Fase 11 el restaurante ve
+      solo si está pagado (D-15).
 - [x] Simulador en desarrollo: `POST /dev/payments/checkouts/:id/events` (`{ status }`; cliente de la
       compra o SUPERADMIN; 404 con `PAYMENT_GATEWAY=wompi`) entra por el mismo camino que el webhook.
 - [x] Tablas `order_payment` y `payment_transaction` (migración generada `PaymentsSchema`; triggers
@@ -302,11 +304,12 @@ domiciliarios y tokens por rol. **Cumplida** (`test/logistics.e2e-spec.ts`).
       webhook, los secretos ni las llaves.
 - [x] Seeds: tres pedidos de demostración (entregado y pagado con recaudo manual, en preparación
       pagado por webhook, pendiente de pago) con `seedDemoOrders`, solo desde `npm run seed`.
-- [ ] Tokenización de tarjetas para la billetera: **pendiente de D-11** (provisional: sin billetera;
-      no existe `saved_payment_method` ni `payment_transaction.saved_payment_method_id`).
+- [ ] Tokenización de tarjetas para la billetera: **D-11 decidido (sí se conserva)**; se hace en la
+      Fase 11, bloque D.
 - [ ] Verificar el adaptador de Wompi contra el sandbox (firma de integridad, eventos, consulta de
       transacciones) cuando haya llaves de prueba.
-- [ ] Reintento de pago de una compra rechazada o expirada desde el frontend (D-16).
+- [x] Reintento de pago de una compra rechazada dentro de la hora (D-16): backend en la Fase 11,
+      bloque A (`POST /checkouts/:id/payment-attempts`). Falta usarlo desde el frontend.
 
 **Aceptación:** checkout → webhook APPROVED → todos los pedidos aprobados; duplicados y concurrentes
 una vez; firma inválida 401; monto o referencia distintos sin cambios; recaudo manual y webhook sin
@@ -419,6 +422,106 @@ solo SUPERADMIN cobra. **Cumplida con el simulador** (`test/payments.e2e-spec.ts
 - [ ] Pruebas de carga del checkout y de la cola del restaurante.
 - [ ] Revisión de seguridad (OWASP ASVS nivel 2) y de privacidad (Ley 1581 de 2012, Habeas Data, Colombia).
 
+### Fase 11 · Decisiones de negocio del 2026-12-30 (L)
+
+Aplica las respuestas de negocio a las decisiones D-x (§9). Cuatro bloques, en este orden: cada uno
+depende del anterior o de algo externo.
+
+#### Bloque A · Pagos, pedidos y ajustes pequeños · **terminado**
+- [x] D-12: `CheckoutExpiryTask` (cada minuto). Pasada la hora desde la creación de la compra
+      (`PAYMENT_PENDING_TTL`, 1h), sin ningún cobro aprobado: anula el intento PENDING (VOIDED +
+      `EXPIRED_DETAIL`), cancela los pedidos PENDING (actor NULL, "Cancelado (el pago no se aprobó a
+      tiempo)") y devuelve el inventario una vez. Cada compra en su transacción, con bloqueo de la
+      compra, los cobros y los pedidos: dos pasadas a la vez no cancelan ni devuelven dos veces. Un
+      rechazo de la pasarela no cancela nada (se puede reintentar). Solo se avisa al cliente.
+- [x] D-16: `POST /checkouts/:id/payment-attempts` (cliente dueño; `Idempotency-Key` UUID
+      obligatoria; 201 nuevo, 200 repetición). Abre otro CHARGE con referencia nueva por la suma de
+      los pedidos (recalculada en el servidor). 409 `PAYMENT_ALREADY_APPROVED`, `PAYMENT_EXPIRED`
+      (haz una compra nueva), `PAYMENT_STILL_PENDING` (hay un intento abierto) o
+      `PAYMENT_RETRY_ORDERS_CLOSED` (algún pedido ya se rechazó o canceló: el monto ya no cuadra).
+      Varios CHARGE por compra; el plazo es el de la compra, no el del intento. Si dos intentos llegan
+      aprobados, el segundo queda como REFUND pendiente sin pedido (`reason: DUPLICATE_CHARGE`).
+- [x] D-15: solo Wompi (`channel = GATEWAY`; otro medio es 422 `PAYMENT_METHOD_UNAVAILABLE`). El
+      restaurante no puede pasar a CONFIRMED ni PREPARING sin los dos conceptos APPROVED: 409
+      `ORDER_PAYMENT_PENDING` (gancho `beforeStatusChange` de `OrderLifecycleHooks`, dentro de la
+      transacción). Ve `payment: { status, label }` ("Esperando pago", "Pagado", "Sin pago",
+      "Reembolsado") y `allowedTransitions` sin CONFIRMED mientras no esté pagado. El aviso de pedido
+      nuevo le llega al aprobarse el pago, no al crearse. Recaudo manual y 25 h de webhook, sin cambios.
+- [x] D-13 (verificado con e2e): el dinero que llega a una compra expirada o cancelada no reactiva
+      los pedidos; queda un REFUND pendiente por pedido.
+- [x] D-5: `POST /courier/me/deliveries/:orderId/reject` (`{ reason }`, 3–300; 204). Solo antes de
+      aceptar (después: 409 `ASSIGNMENT_REJECT_NOT_ALLOWED`, se reporta una novedad). Guarda la
+      constancia (`delivery_assignment_rejection`, solo inserción) y un evento ASSIGNMENT_REJECTED
+      (solo admin) y reasigna con las mismas reglas de candidatos del checkout, excluyendo a todos los
+      que ya rechazaron ese pedido. Si no hay nadie, queda sin domiciliario y se avisa a los
+      superadmins. `GET /admin/orders/:id/assignment-rejections` lista quién, cuándo y por qué.
+- [x] D-20: suspender una cuenta (`PATCH /admin/users/:id/status`) o un restaurante
+      (`PATCH /admin/restaurants/:id`) no cancela nada; si tiene pedidos en curso, los superadmins
+      reciben un aviso con sus números.
+- [x] D-22 (verificado): el cliente no ve liquidaciones; cada proveedor solo las suyas.
+- [x] D-29: `activeMealServices` en `GET /restaurants`, `GET /restaurants/:slug` y
+      `GET /restaurant/me`; el menú al gusto público solo trae grupos de servicios activos.
+- [x] D-26: aviso al restaurante por cada reseña nueva.
+- [x] Imágenes: se revisa el contenido real (firma JPG, PNG o WebP de los primeros bytes) de las
+      fotos de reseñas y de las imágenes del catálogo y del perfil; si no coincide, 422 con
+      `INVALID_CONTENT`.
+- Migraciones: `AssignmentRejections` (generada) y `AssignmentRejectionTriggers` (manual: trigger de
+  solo inserción, índice DESC y `ck_order_event_type` con ASSIGNMENT_REJECTED).
+- **Cambios que rompen el contrato del frontend:** el restaurante recibe 409 `ORDER_PAYMENT_PENDING`
+  al confirmar sin pago; `RestaurantOrderSummaryDto`/detalle tienen `payment` nuevo y
+  `allowedTransitions` filtradas; el aviso "Nuevo pedido" llega al aprobarse el pago;
+  `CheckoutPaymentDto.transactionId` cambia con cada intento, `expiresAt` sale de la compra y hay
+  `attempts` y `retryAllowed`; `AdminRefundDto.order` puede ser `null` y tiene `reason`;
+  `GET /admin/checkouts/pending-collection` da una fila por compra (el último intento); las compras
+  sin pago se cancelan a la hora; tipo de evento nuevo ASSIGNMENT_REJECTED (solo admin); motivo
+  `INVALID_CONTENT` en `INVALID_REVIEW_PHOTO` e `INVALID_IMAGE`; campo `activeMealServices`.
+
+#### Bloque B · Contacto durante la entrega (D-4, punto 11) · pendiente
+- [ ] Chat por pedido cliente ↔ domiciliario asignado: se habilita al verificar la recogida y queda en
+      solo lectura al entregar, cancelar o cerrar como entrega fallida; el anterior pierde el acceso al
+      reasignar (regla en la API). Mensajes rápidos de cada rol y texto libre, sin archivos; autor y
+      fecha; aviso al destinatario; límite por minuto; el superadmin lo lee si hay un caso abierto.
+      Endpoints previstos: `GET/POST /orders/:id/chat/messages` (cliente),
+      `GET/POST /courier/me/deliveries/:id/chat/messages` y `GET /admin/orders/:id/chat/messages`.
+      Migración: tabla `order_chat_message` (solo inserción) y ADR nuevo.
+- [ ] Teléfono del cliente solo en el detalle del pedido activo del domiciliario asignado (entre la
+      recogida y el cierre), nunca en listas ni historial.
+- [ ] Teléfono obligatorio para comprar (422 en el checkout si no tiene) y aviso previo de que se
+      compartirá con el domiciliario (texto en el frontend).
+- [ ] Dirección: tipo de vivienda (casa, apartamento, conjunto, oficina), conjunto, torre,
+      apartamento e indicaciones para portería en `customer_address` y en la copia de `delivery`
+      (migración generada).
+- **Rompe el contrato:** checkout sin teléfono → 422; campos nuevos en direcciones y en el destino;
+  endpoints de chat nuevos.
+
+#### Bloque C · Entrega fallida completa (D-4) · pendiente (depende del bloque B)
+- [ ] Caso con estados ABIERTO, EN REVISIÓN, REEMBOLSO PENDIENTE y CERRADO; motivo, foto opcional,
+      hora y ubicación; aviso a cliente, restaurante y superadmins.
+- [ ] Antes de reportar "no aparece", un mensaje o intento de llamada registrado y una espera
+      configurable (sugerido 10 min); los intentos quedan en el caso (usa el chat del bloque B).
+- [ ] Alerta al superadmin si un pedido lleva demasiado tiempo en camino sin QR ni reporte (tiempo
+      configurable).
+- [ ] Devolución al restaurante con confirmación de recibido; la comida no vuelve al inventario.
+- [ ] Decisión del superadmin con causa, responsable y justificación: si aprueba, REFUND pendiente
+      (D-14) y el caso cierra cuando se ejecuta; el cliente ve en revisión, aprobado, reembolsado o
+      negado. Si aprueba el reembolso, el pago al restaurante y al domiciliario lo maneja un encargado
+      fuera del sistema con la información del caso. **Pendiente:** qué pasa con la liquidación si
+      niega el reembolso (provisional: el pedido no queda liquidable automáticamente).
+- **Rompe el contrato:** `GET /admin/delivery-failures` y `POST …/resolve` cambian de forma (estados y
+  decisión); endpoints nuevos para el restaurante (recibido) y el cliente (estado del caso).
+
+#### Bloque D · Billetera con tokenización de Wompi (D-11) · pendiente (después de probar Wompi)
+- [ ] Antes: probar el pago normal contra el sandbox de Wompi. **Hoy no hay llaves de sandbox.**
+- [ ] Confirmar en la documentación vigente de Wompi el flujo de tokenización, los permisos de la
+      cuenta y las aceptaciones del cliente.
+- [ ] `saved_payment_method` (id de Wompi cifrado, nunca devuelto; marca, últimos cuatro,
+      vencimiento; autorización expresa y fecha) y las FK de `checkout` y `payment_transaction` que
+      quedaron fuera (migración generada; vuelve a coincidir con schema.sql).
+- [ ] `GET/POST/DELETE /me/payment-methods` y `PUT /me/payment-methods/:id/default`; en el checkout y
+      en el reintento, elegir una tarjeta guardada (cobro con el token; sin cobros automáticos;
+      `Idempotency-Key`). Pruebas de permisos, rechazo, eliminación y cobro duplicado.
+- **Rompe el contrato:** campo opcional nuevo en el checkout y en el reintento; endpoints nuevos.
+
 ## 6. Dependencias entre fases
 
 ```mermaid
@@ -463,42 +566,45 @@ Meta de cobertura: 90 % en los servicios de dominio (`ordering`, `logistics`, `p
 | Zona horaria en horarios y programación | Pedidos aceptados fuera de franja | Toda la lógica horaria en `America/Bogota` con pruebas de bordes |
 | Migración del frontend muy acoplada al estado global | Integración larga | Integrar módulo a módulo detrás de una capa de servicios |
 
-## 9. Decisiones pendientes antes de implementar
+## 9. Decisiones de negocio
+
+Estado al **2026-12-30**, con las respuestas de negocio. "Decidido" dice qué cambia frente a lo que
+estaba implementado; lo que sigue abierto queda "Pendiente" con la opción conservadora implementada.
 
 | Id | Pregunta | Fase |
 |---|---|---|
-| D-1 | ¿Repositorio separado `corrientazo-api` o monorepo (pnpm workspaces) con el frontend? | 0 |
-| ~~D-2~~ | **Resuelta: Wompi** (el frontend ya lo usa). Queda por confirmar si se usa el widget o el checkout web, y si se tokenizan tarjetas. **Implementado provisionalmente:** el backend solo prepara lo que necesitan los dos (referencia, monto en centavos, moneda, firma de integridad y llave pública en `payment.session`); no impone ninguno. Tokenización: ver D-11 | 7 |
-| ~~D-3~~ | **Resuelta provisionalmente: línea recta (haversine) detrás de un puerto** (`DistanceService`). La dirección guarda latitud y longitud que envía el frontend; sin geocodificación. Queda abierto pasar a distancias por ruta (Google Routes con clave de servidor u OSRM propio): solo cambia el adaptador | 4 |
-| D-4 | ¿Qué pasa con el pago y el inventario en un NO_RECIBIDO? ¿Quién asume el costo? **Pendiente; implementado provisionalmente:** no se mueve nada automáticamente (sin reembolso, sin devolver inventario, sin `finances_posted_at`, sin tocar pagos). El caso queda pendiente de revisión (`delivery.failed_at` sin `failure_resolved_at`); el admin lo ve en `GET /admin/delivery-failures` y lo marca revisado con una nota (`POST …/resolve`, evento DELIVERY_FAILURE_RESOLVED). Quién asume el costo y el movimiento de dinero quedan para las Fases 7 y 8. Código: `CourierDeliveriesService.fail` y `DeliveryFailuresService` (`src/modules/logistics/`) | 6 |
-| D-5 | ¿El domiciliario puede rechazar una asignación? **Pendiente; implementado provisionalmente:** no puede (como el frontend, hallazgo 7). Si no puede hacer el pedido, reporta una novedad (`POST /courier/me/incidents`, lo desconecta) y el admin reasigna (`PUT /admin/orders/:id/courier`). Reportar la novedad no retira sus pedidos. Código: `CourierDeliveriesService.accept` | 6 |
-| ~~D-6~~ | **Resuelta: sí.** Al rechazar o cancelar se devuelve el stock una sola vez, se libera la entrega y se avisa al domiciliario asignado (lo que depende de domiciliarios llega en la Fase 6 por `OrderLifecycleHooks` y `order.status-changed`) | 5 |
+| ~~D-1~~ | **Decidido: repositorios separados** (`corrientazo-api` y el frontend en su propio repositorio) | 0 |
+| ~~D-2~~ | **Decidido: Wompi**, único medio de pago (D-15). Sigue pendiente elegir entre el widget y el checkout web; el backend sirve a los dos (`payment.session`). Sin verificar contra el sandbox: no hay llaves de prueba | 7 |
+| D-3 | ¿Distancia en línea recta o por ruta? **Pendiente; implementado provisionalmente:** línea recta (haversine) detrás de `DistanceService`; pasar a rutas solo cambia el adaptador | 4 |
+| D-4 | Entrega no completada. **Decidido (2026-12-30):** caso con estados ABIERTO, EN REVISIÓN, REEMBOLSO PENDIENTE y CERRADO, intentos de contacto previos, devolución al restaurante (sin volver al inventario), decisión del superadmin con causa y responsable, y reembolso por D-14. Si aprueba el reembolso, el pago al restaurante y al domiciliario lo maneja un encargado fuera del sistema con la información del caso. **Cambia:** todo lo anterior; **se implementa en la Fase 11, bloque C** (depende del chat). **Sigue implementado** lo provisional: no se mueve nada automáticamente y el admin cierra el caso con una nota. **Pendiente:** qué pasa con la liquidación si niega el reembolso (conservador: no queda liquidable automáticamente) | 6, 11 |
+| ~~D-5~~ | **Decidido (2026-12-30) e implementado:** el domiciliario rechaza antes de aceptar, con motivo; se reasigna automáticamente al siguiente disponible (mismas reglas del checkout), excluyendo a quien ya rechazó; sin nadie, queda sin asignar y se avisa al admin. Después de aceptar, reporta una novedad. **Cambia:** antes no podía rechazar. Código: `CourierDeliveriesService.reject` y `CourierAssignmentService.reassignAfterRejection` | 6, 11 |
+| ~~D-6~~ | **Resuelta: sí.** Al rechazar o cancelar se devuelve el stock una sola vez, se libera la entrega y se avisa al domiciliario asignado | 5 |
 | ~~D-7~~ | **Resuelta por el frontend:** la comisión se calcula antes del descuento y el descuento de plataforma sale de ella | 5 |
-| ~~D-10~~ | **Resuelta: fecha de la compra** (en Bogotá), también en pedidos programados, para las promociones de Corrientazo y las del restaurante. La cotización muestra los mismos descuentos que aplica el checkout | 5 |
-| D-11 | ¿Se conserva la billetera de tarjetas si el checkout ya no la usa? **Pendiente; implementado provisionalmente:** sin billetera ni tokenización. No existen `saved_payment_method`, `checkout.saved_payment_method_id` ni `payment_transaction.saved_payment_method_id` (divergencia documentada con schema.sql) | 7 |
-| D-8 | ¿El admin puede asignar un domiciliario no disponible o con novedad? **Pendiente; implementado provisionalmente:** no. `PUT /admin/orders/:id/courier` responde 409 `COURIER_UNAVAILABLE` (fuera de línea o cuenta suspendida), `COURIER_HAS_INCIDENT` o `COURIER_OTHER_CITY`. Conectar a un domiciliario con novedad también es 409 (`trg_courier_availability_guard` lo respalda). Código: `CourierAssignmentService` (`src/modules/logistics/admin/`) | 6 |
-| D-9 | ¿Se cobra el domicilio en el mismo cobro que la comida (`deliveryPaidWithFood`)? **Pendiente; implementado provisionalmente:** sí, un solo cobro por compra (comida + domicilio de todos sus pedidos), como el frontend (`deliveryPaidWithFood: true` en `createSeed()`, y `recordWompiCollection` aprueba los dos conceptos juntos). Código: `PaymentLedger.openForOrders` (`src/modules/payments/payment-ledger.service.ts`) | 7 |
-| D-12 | ¿Qué pasa con los pedidos y el inventario cuando un cobro expira o la pasarela lo rechaza? El frontend no lo define (no tiene expiración ni rechazo de pagos). **Pendiente; implementado provisionalmente:** solo se marca la transacción (expirada: VOIDED con `EXPIRED_DETAIL`; rechazada: DECLINED o ERROR). Los pedidos, el inventario y los `order_payment` no se tocan, y el admin los ve en `GET /admin/checkouts/pending-collection` (`expired: true`). El restaurante puede seguir confirmando (ver D-15). Tiempo: `PAYMENT_PENDING_TTL`, provisional **1h**. Código: `PaymentExpiryTask` (`src/modules/payments/payment-expiry.task.ts`) y `PaymentWebhookService` | 7 |
-| D-13 | ¿Qué se hace si el dinero llega después (un APPROVED tras un rechazo, una expiración o la cancelación del pedido)? **Pendiente; implementado provisionalmente:** el dinero manda: APPROVED gana sobre PENDING, DECLINED, ERROR y VOIDED (nunca al revés). Los pedidos ya rechazados o cancelados quedan APPROVED y con un REFUND pendiente. Lo mismo con el recaudo manual. Código: `chargeTransition` (`src/modules/payments/payment-state.ts`) y `PaymentLedger.approveCharge` | 7 |
-| D-14 | `order_payment` no tiene estado CANCELLED: ¿cómo queda el cobro de un pedido rechazado o cancelado antes de pagarse? ¿Quién ejecuta los reembolsos? **Pendiente; implementado provisionalmente:** los conceptos PENDING pasan a REJECTED (no se cobrarán), con quien rechazó o canceló en `status_changed_by_user_id` y un evento PAYMENT_STATUS_CHANGED. El CHARGE de la compra no se toca (puede cubrir otros pedidos vivos; si nadie paga, expira). Si ya se pagó: REFUND pendiente; el admin lo ejecuta fuera del sistema y lo registra (`POST /admin/refunds/:id/execution`); no se llama a la API de reembolsos. Código: `PaymentLedger.orderReleased` y `PaymentAdminService.executeRefund` | 7 |
-| D-15 | ¿El restaurante puede confirmar un pedido cuyo pago no está aprobado? ¿Qué antigüedad máxima se acepta en un evento de Wompi (reintenta hasta 24 h después y no está documentado si conserva el `timestamp` original)? **Pendiente; implementado provisionalmente:** el restaurante puede confirmar sin pago aprobado, como el frontend (no lo condiciona), y no ve el estado del cobro; `PAYMENT_WEBHOOK_MAX_AGE` = **25h**. Código: `OrderTransitionsService` (sin cambios) y `WompiFormatGateway.parseEvent` | 7 |
-| D-16 | ¿Cómo reintenta el cliente el pago de una compra rechazada o expirada? Wompi podría aceptar otro intento con la misma referencia. **Pendiente; implementado provisionalmente:** no hay reintento: `payment.session` solo sale mientras el cobro está PENDING; si después llega un APPROVED con la misma referencia, se acepta (D-13). Código: `CheckoutPaymentsService.forCheckout` | 7 |
-| D-17 | ¿Cómo se valida que la cuenta vinculada esté enmascarada? El frontend solo exige `•` o `*` (`/[•*]/`). **Pendiente; implementado provisionalmente:** además de la máscara, a lo sumo **cuatro dígitos visibles** en total, para que nunca se guarde un número completo con un asterisco; si no, 400. Código: `isMaskedDestination` (`src/modules/finance/payouts/payout-rules.ts`) | 8 |
-| D-18 | ¿Se liquida a los proveedores un pedido con reembolso? El frontend no lo contempla. **Pendiente; implementado provisionalmente:** no: con cualquier transacción REFUND del pedido (pendiente o ejecutada) la autorización es 409 `PAYOUT_NOT_READY` (`REFUND_INVOLVED`). Registrar el pago de algo ya autorizado no se bloquea (el admin ya pagó en Wompi). Junto con D-4: un NO_RECIBIDO nunca llega a DELIVERED y no se liquida. Código: `payoutReadiness` | 8 |
-| D-19 | ¿Qué cobro hay que corroborar para liquidar? El frontend mira `foodPaymentStatus` para los dos proveedores. **Pendiente; implementado provisionalmente:** los dos conceptos del pedido (comida y domicilio) APPROVED, para cualquiera de los dos proveedores (con D-9 se cobran juntos). Código: `PayoutService.contexts` (`src/modules/finance/payouts/payout.service.ts`) | 8 |
-| D-20 | ¿Qué pasa con los pedidos en curso al suspender un domiciliario, un restaurante o su cuenta? **Pendiente; implementado provisionalmente:** nada automático: la suspensión corta el acceso (y el restaurante deja de recibir pedidos), pero las entregas asignadas y los pedidos abiertos siguen como están; el admin reasigna (`PUT /admin/orders/:id/courier`) o gestiona. Código: `UsersService.setActive` y `AdminRestaurantsService.update` | 8 |
-| D-21 | ¿Se pueden borrar tramos de la tarifa? **Pendiente; implementado provisionalmente:** sí (como el frontend, que reemplaza la lista; ningún pedido los referencia: copian la tarifa), salvo el último de la tabla general (409 `LAST_FEE_TIER`). Código: `FinanceConfigService.deleteTier` (`src/modules/finance/admin/finance-config.service.ts`) | 8 |
-| D-22 | ¿Quién ve los eventos de liquidación en la historia del pedido? El frontend los muestra a todos. **Pendiente; implementado provisionalmente:** PAYOUT_AUTHORIZED y PAYOUT_PAID (montos y referencias de Wompi) solo los ve el admin; DELIVERY_REVIEWED sí aparece al cliente y al restaurante. Código: `ADMIN_ONLY_EVENTS` (`src/modules/ordering/orders/order.mapper.ts`) | 8 |
-| D-23 | ¿Hay un plazo para reseñar un pedido entregado? ¿Se puede editar o borrar una reseña? El frontend no pone plazo ni deja editar. **Pendiente; implementado provisionalmente:** sin plazo; una reseña por pedido que no se edita ni se borra (la respuesta del restaurante tampoco). Código: `reviewBlock` (`src/modules/reviews/review-rules.ts`) y `ReviewsService.create` | 8 |
-| D-24 | ¿Qué dato del cliente se muestra en las reseñas públicas? El frontend muestra el nombre completo. **Pendiente; implementado provisionalmente:** en público, nombre e inicial del apellido ("Camila R."); el restaurante (en su panel) y el admin ven el nombre completo y el número de pedido. Código: `publicReviewerName` (`src/modules/reviews/review-rules.ts`) y `ReviewPresenter` | 8 |
-| D-25 | ¿Cómo es el ciclo de reporte y moderación? El frontend solo marca `reported` y nadie modera. **Pendiente; implementado provisionalmente:** el restaurante reporta (o retira el reporte) mientras el admin no lo haya revisado; el admin oculta (sale del público y de la calificación) o mantiene visible (`restore`, que también vuelve a mostrar una oculta); las dos fijan `moderated_*`. Ya moderada, no se vuelve a reportar (409 `REVIEW_ALREADY_MODERATED`). El admin puede ocultar sin reporte previo. El restaurante puede responder una oculta; el cliente ve la suya con `hidden: true`. No se avisa a nadie de la moderación. Código: `ReviewModerationService` (`src/modules/reviews/review-moderation.service.ts`) | 8 |
-| D-26 | ¿Qué avisos llegan a quién y con qué texto, donde el frontend no los tiene? **Pendiente; implementado provisionalmente:** nadie recibe aviso de lo que hizo él mismo; si otro cancela, también el restaurante ("COR-x: Cancelado"); liberación del domiciliario: "Ya no tienes asignado el pedido COR-x."; pago: "COR-x: pago aprobado." / "COR-x: el pago no fue aprobado." (DECLINED, VOIDED o ERROR de la pasarela; la expiración no avisa); liquidación: "COR-x: Corrientazo registró el pago de tu liquidación." (sin monto ni referencia). NO_RECIBIDO solo por `delivery.failed` (sin duplicar el cambio de estado). Sin avisos de reseñas, respuestas ni moderación, y sin política de retención. Código: `NotificationMessages` y `statusChangeRecipients` (`src/modules/notifications/notification-messages.ts`) y `NotificationsListener` | 8 |
-| D-27 | ¿Qué se hace con las fotos subidas que no terminan en una reseña, y con las de reseñas ocultas? ¿Se valida el contenido? El frontend reducía la foto a 1200 px en JPEG. **Pendiente; implementado provisionalmente:** no se borran (sin regla de ciclo de vida); solo se valida el tipo y el tamaño firmados (HEAD), sin revisar el contenido ni redimensionar; el bucket es privado y las fotos se leen solo con URL firmadas (10 min). Código: `ReviewsService.verifyPhotos` (`src/modules/reviews/reviews.service.ts`) y `S3ObjectStorage` (`src/common/storage/s3-object-storage.ts`) | 8 |
-| D-28 | ¿Cómo se limita el login sin bloquear a los usuarios que llegan por el intermediario de Next (todos con la misma IP)? **Pendiente; implementado provisionalmente:** IP real del cliente solo con `X-Proxy-Secret` = `TRUSTED_PROXY_SECRET` (última IP de `X-Forwarded-For`) o con `TRUST_PROXY`; por IP, 100 por minuto en login y otros 100 en forgot; fallos de credenciales por correo + IP, 5 en 15 min (un acierto reinicia; bloqueado, también se rechaza la contraseña correcta); forgot por correo + IP, 5 en 15 min. Sin bloqueo global de la cuenta (para no permitir que un atacante bloquee a la víctima desde todas partes), sin CAPTCHA y en memoria (una instancia). Código: `LoginAttemptsService` (`src/modules/identity/auth/login-attempts.ts`), `RateLimitModule` (`src/common/rate-limit/rate-limit.module.ts`) y `clientIpMiddleware` (`src/common/http/client-ip.ts`) | 9 |
-| D-29 | ¿En qué orden y con qué reglas se muestra el menú al gusto público? **Pendiente; implementado provisionalmente:** solo opciones activas de restaurantes activos en ciudades activas (404 si no); por servicio, grupo (`sort_order`) y nombre, como el carrito (no hay columna de orden por opción; el frontend usaba el orden de su arreglo). No se filtra por si el servicio del restaurante está activo ni por horario: eso lo avisa la cotización. Código: `CustomMenuService.listPublic` (`src/modules/catalog/custom-menu/custom-menu.service.ts`) | 9 |
-| D-30 | ¿Qué puede editar el restaurante de su perfil (hallazgo 26)? **Pendiente; implementado provisionalmente:** nombre, descripción, imagen, sector público, dirección operativa y coordenadas (juntas), además de las reglas de programación. El slug no cambia al renombrar (los enlaces `/restaurante/:slug` siguen sirviendo); la ciudad, el estado, la comisión y el dueño siguen siendo del admin. Las coordenadas nuevas solo afectan las cotizaciones y pedidos futuros (los pedidos guardan su distancia). Sin geocodificación (D-3) ni aprobación del admin. Código: `RestaurantsService.updateProfile` (`src/modules/restaurants/restaurants.service.ts`) y `UpdateRestaurantProfileDto` | 9 |
-| D-31 | ¿Cómo se guardan y sirven las imágenes del catálogo? **Pendiente; implementado provisionalmente:** `image_url` guarda una URL externa (como hoy) o una clave `restaurants/<id>/<restaurant\|product\|promotion>/<uuid>.<ext>` del bucket privado; JPG, PNG o WebP de máximo 8 MB, verificados con HEAD al guardar; al leer, URL firmada de 12 h (`S3_IMAGE_URL_TTL`). No se valida el contenido, no se redimensiona y no se borran las imágenes reemplazadas o sin usar (igual que D-27). El `target` solo organiza la clave: una imagen subida como PRODUCT se puede usar en la promoción del mismo restaurante. Código: `RestaurantImagesService` (`src/modules/restaurants/images/restaurant-images.service.ts`) e `image-keys.ts` | 9 |
-| D-32 | ¿Quién ve el destino del pedido? **Pendiente; implementado provisionalmente:** el cliente, con coordenadas; el restaurante, solo el texto (etiqueta, dirección, sector y referencia), porque el frontend le mostraba `addressSnapshot`; el domiciliario asignado, con coordenadas (ya estaba). Se lee de la copia en `delivery`, no de la dirección actual. Código: `toCustomerOrderDetail` y `toRestaurantOrderDetail` (`src/modules/ordering/orders/order.mapper.ts`) | 9 |
+| ~~D-8~~ | **Decidido (2026-12-30), sin cambios:** no se asignan domiciliarios desconectados, suspendidos, con novedad o de otra ciudad (409 `COURIER_UNAVAILABLE`, `COURIER_HAS_INCIDENT`, `COURIER_OTHER_CITY`). Código: `CourierAssignmentService` | 6 |
+| ~~D-9~~ | **Decidido (2026-12-30), sin cambios:** un solo cobro por compra, con comida y domicilio. Código: `PaymentLedger.openForOrders` | 7 |
+| ~~D-10~~ | **Resuelta: fecha de la compra** (en Bogotá) para las promociones | 5 |
+| D-11 | Billetera. **Decidido (2026-12-30): sí se conserva** y es requisito del lanzamiento, con tokenización de Wompi (el número y el CVV nunca pasan por el backend; el id de Wompi cifrado y nunca devuelto; autorización expresa y fecha; cada cliente solo las suyas; sin cobros automáticos). **Cambia:** todo; **se implementa en la Fase 11, bloque D**, después de probar el pago normal contra el sandbox (hoy sin llaves). **Sigue implementado:** sin billetera (divergencia con schema.sql) | 7, 11 |
+| ~~D-12~~ | **Decidido (2026-12-30) e implementado:** a la hora sin pago (`PAYMENT_PENDING_TTL`, desde la creación de la compra) se anula el cobro, se cancelan los pedidos y se devuelve el inventario una sola vez; un rechazo de la pasarela conserva los pedidos hasta esa hora. **Cambia:** antes solo se marcaba el cobro. Código: `CheckoutExpiryTask` (`src/modules/ordering/checkout/checkout-expiry.task.ts`) | 7, 11 |
+| ~~D-13~~ | **Decidido (2026-12-30), sin cambios (verificado):** el dinero que llega con el pedido cancelado no lo reactiva; queda un REFUND pendiente. Código: `PaymentLedger.approveCharge` | 7 |
+| D-14 | Reembolsos. **Decidido por ahora (2026-12-30), sin cambios:** los ejecuta el superadmin en Wompi y registra la referencia (`POST /admin/refunds/:id/execution`). **Pendiente:** buscar una opción mejor (por ejemplo, la API de reembolsos de Wompi) | 7 |
+| ~~D-15~~ | **Decidido (2026-12-30) e implementado:** solo Wompi, sin efectivo ni contra entrega; el restaurante no confirma ni prepara sin pago aprobado (409 `ORDER_PAYMENT_PENDING`), ve "Esperando pago"/"Pagado" y recibe el aviso del pedido al aprobarse el pago; el recaudo manual y las 25 h de `PAYMENT_WEBHOOK_MAX_AGE` siguen. **Cambia:** antes confirmaba sin pago y no veía el estado. Código: `PaymentLifecycleHooks.beforeStatusChange`, `restaurantPaymentOf` (`order.mapper.ts`) | 7, 11 |
+| ~~D-16~~ | **Decidido (2026-12-30) e implementado:** reintento dentro de la hora con referencia nueva, sin duplicar pedidos ni cobros (`Idempotency-Key`); vencida, compra nueva. **Cambia:** antes no había reintento. Código: `CheckoutPaymentsService.retry`. Conservador: no se reintenta si algún pedido de la compra ya se cerró | 7, 11 |
+| ~~D-17~~ | **Decidido (2026-12-30), sin cambios:** solo la cuenta enmascarada, con máximo cuatro dígitos visibles. Código: `isMaskedDestination` | 8 |
+| ~~D-18~~ | **Decidido (2026-12-30), sin cambios:** no se liquida automáticamente un pedido con reembolso (409 `PAYOUT_NOT_READY`, `REFUND_INVOLVED`). Con D-4: si el reembolso se aprueba, el pago a los proveedores lo maneja un encargado fuera del sistema | 8 |
+| ~~D-19~~ | **Decidido (2026-12-30), sin cambios:** para pagar a cualquiera de los dos, comida y domicilio aprobados. Código: `PayoutService.contexts` | 8 |
+| ~~D-20~~ | **Decidido (2026-12-30) e implementado:** suspender no cancela los pedidos en curso; se avisa a los superadmins con la lista para que los reasignen o gestionen. **Cambia:** antes no se avisaba. Código: `UsersService.setActive`, `AdminRestaurantsService.update` y `NotificationsListener` | 8, 11 |
+| ~~D-21~~ | **Decidido (2026-12-30), sin cambios:** se pueden borrar tramos, salvo el último de la tabla general (409 `LAST_FEE_TIER`) | 8 |
+| ~~D-22~~ | **Decidido (2026-12-30), sin cambios (verificado):** el cliente no ve liquidaciones; cada proveedor solo el estado y el neto de las suyas; PAYOUT_AUTHORIZED y PAYOUT_PAID solo los ve el admin | 8 |
+| ~~D-23~~ | **Decidido (2026-12-30), sin cambios:** sin plazo para reseñar; una reseña por pedido que no se edita ni se borra | 8 |
+| ~~D-24~~ | **Decidido (2026-12-30), sin cambios:** en público, nombre e inicial del apellido | 8 |
+| ~~D-25~~ | **Decidido (2026-12-30), sin cambios:** el ciclo de reporte y moderación actual | 8 |
+| ~~D-26~~ | **Decidido (2026-12-30) e implementado:** además de los avisos actuales, el restaurante recibe uno por cada reseña nueva ("COR-x: recibiste una reseña nueva (comida: n de 5)."). **Cambia también por D-15/D-12/D-5/D-20:** pedido nuevo al aprobarse el pago; cancelación por pago vencido solo al cliente; sin candidato tras un rechazo y suspensiones con pedidos, a los superadmins | 8, 11 |
+| ~~D-27~~ | **Decidido (2026-12-30):** las fotos no se borran. **Cambia:** ahora se revisa el contenido real (firma JPG/PNG/WebP); si no coincide, `INVALID_CONTENT`. Código: `ReviewsService.verifyPhotos` y `detectImageType` | 8, 11 |
+| D-28 | ¿Cómo se limita el login detrás del intermediario de Next? **Pendiente; implementado provisionalmente:** IP real con `X-Proxy-Secret`, límites por IP y por correo + IP, en memoria (una instancia). Código: `LoginAttemptsService` y `clientIpMiddleware` | 9 |
+| ~~D-29~~ | **Decidido (2026-12-30) e implementado:** el orden de siempre, pero solo de los servicios que el restaurante tiene activos; la API publica `activeMealServices`. **Cambia:** antes salían los tres servicios. Código: `CustomMenuService.listPublic` y `RestaurantServicesRepository.activeFor` | 9, 11 |
+| ~~D-30~~ | **Decidido (2026-12-30), sin cambios:** lo que hoy edita el restaurante de su perfil; el slug no cambia | 9 |
+| ~~D-31~~ | **Decidido (2026-12-30):** las imágenes no se borran. **Cambia:** se revisa el contenido real al guardarlas (`INVALID_CONTENT`). Código: `RestaurantImagesService.assertUsable` | 9, 11 |
+| ~~D-32~~ | **Decidido (2026-12-30), sin cambios:** cliente y domiciliario con coordenadas; restaurante solo el texto. El teléfono para el domiciliario llega en la Fase 11, bloque B | 9 |
 
 ## 10. Definición de terminado (por historia)
 

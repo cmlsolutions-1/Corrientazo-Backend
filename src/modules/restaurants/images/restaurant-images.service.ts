@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { DomainException } from '../../../common/errors/domain.exception.js'
+import { detectImageType, IMAGE_SIGNATURE_BYTES } from '../../../common/storage/image-signature.js'
 import {
   ObjectStorage,
   StorageUnavailableError,
@@ -14,6 +15,7 @@ const PROBLEM_MESSAGES: Record<ImageProblem, string> = {
   NOT_OWNED: 'La imagen no es de este restaurante. Súbela de nuevo.',
   NOT_UPLOADED: 'La imagen no se terminó de subir. Súbela de nuevo.',
   INVALID_TYPE: 'La imagen debe ser JPG, PNG o WebP.',
+  INVALID_CONTENT: 'El archivo no es una imagen JPG, PNG o WebP válida. Súbela de nuevo.',
   TOO_LARGE: 'La imagen debe pesar máximo 8 MB.',
 }
 
@@ -52,7 +54,7 @@ export class RestaurantImagesService {
 
   /**
    * Antes de guardar `imageUrl`: una URL externa pasa; una clave debe ser del restaurante y estar
-   * subida con un tipo y un tamaño permitidos (422 INVALID_IMAGE si no).
+   * subida con un tipo, un tamaño y un contenido real permitidos (422 INVALID_IMAGE si no).
    */
   async assertUsable(restaurantId: string, value: string | null | undefined): Promise<void> {
     if (!value || !isStorageKey(value)) return
@@ -61,10 +63,14 @@ export class RestaurantImagesService {
       let stored: StoredObject | null
       try {
         stored = await this.storage.stat(value)
+        problem = imageKeyProblem(value, restaurantId, stored)
+        if (!problem) {
+          const head = await this.storage.readPrefix(value, IMAGE_SIGNATURE_BYTES)
+          problem = imageKeyProblem(value, restaurantId, stored, head && detectImageType(head))
+        }
       } catch (error) {
         throw storageError(error)
       }
-      problem = imageKeyProblem(value, restaurantId, stored)
     }
     if (problem) {
       throw new DomainException(

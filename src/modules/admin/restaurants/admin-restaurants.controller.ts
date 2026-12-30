@@ -12,7 +12,7 @@ import {
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger'
-import { Roles } from '../../../common/auth/auth.decorators.js'
+import { type AuthenticatedUser, CurrentUser, Roles } from '../../../common/auth/auth.decorators.js'
 import { restaurantIdPipe } from '../../finance/admin/admin-finance.controller.js'
 import {
   AdminRestaurantDto,
@@ -67,14 +67,18 @@ export class AdminRestaurantsController {
   @Patch(':id')
   @ApiOperation({
     summary: 'Cambiar la comisión (solo pedidos futuros) o suspender/activar el restaurante',
+    description:
+      'Suspender no cancela sus pedidos en curso (D-20): los superadmins reciben un aviso con la ' +
+      'lista para reasignarlos o gestionarlos.',
   })
   @ApiOkResponse({ type: AdminRestaurantDto })
   @ApiBadRequestResponse({ description: 'VALIDATION_ERROR' })
   @ApiNotFoundResponse({ description: 'RESTAURANT_NOT_FOUND' })
   update(
+    @CurrentUser() user: AuthenticatedUser,
     @Param('id', restaurantIdPipe) id: string,
     @Body() dto: UpdateAdminRestaurantDto,
   ): Promise<AdminRestaurantDto> {
-    return this.restaurants.update(id, dto)
+    return this.restaurants.update(id, dto, user.id)
   }
 }

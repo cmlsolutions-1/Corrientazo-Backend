@@ -17,8 +17,9 @@ export async function applyStatusChange(
   manager: EntityManager,
   order: Pick<CustomerOrder, 'id' | 'status' | 'version'>,
   to: OrderStatus,
-  actorUserId: string,
+  actorUserId: string | null,
   extra: QueryDeepPartialEntity<CustomerOrder> = {},
+  description = `Estado: ${STATUS_LABEL[to]}`,
 ): Promise<void> {
   const releasing = RELEASING_STATUSES.includes(to)
   const result = await manager
@@ -43,6 +44,6 @@ export async function applyStatusChange(
     fromStatus: order.status,
     toStatus: to,
     actorUserId,
-    description: `Estado: ${STATUS_LABEL[to]}`,
+    description,
   })
 }

@@ -27,6 +27,9 @@ import { isUUID } from 'class-validator'
 import type { Response } from 'express'
 import { RateLimit } from '../../../common/rate-limit/rate-limit.decorator.js'
 import { type AuthenticatedUser, CurrentUser, Roles } from '../../../common/auth/auth.decorators.js'
+import { CheckoutPaymentsService } from '../../payments/checkout-payments.service.js'
+import { CheckoutPaymentDto } from '../../payments/dto/payment.dto.js'
+import { PaymentsErrors } from '../../payments/payments.errors.js'
 import { CheckoutResultDto, CreateCheckoutDto } from '../dto/checkout.dto.js'
 import { OrderingErrors } from '../ordering.errors.js'
 import { CheckoutService } from './checkout.service.js'
@@ -42,7 +45,10 @@ export const checkoutIdPipe = new ParseUUIDPipe({
 @Roles('CUSTOMER')
 @Controller('checkouts')
 export class CheckoutController {
-  constructor(private readonly checkouts: CheckoutService) {}
+  constructor(
+    private readonly checkouts: CheckoutService,
+    private readonly payments: CheckoutPaymentsService,
+  ) {}
 
   @RateLimit('sensitive')
   @Post()
@@ -83,6 +89,43 @@ export class CheckoutController {
     const { checkout, replayed } = await this.checkouts.checkout(user.id, idempotencyKey, dto)
     res.status(replayed ? HttpStatus.OK : HttpStatus.CREATED)
     return checkout
+  }
+
+  @RateLimit('sensitive')
+  @Post(':checkoutId/payment-attempts')
+  @ApiOperation({
+    summary: 'Reintentar el pago de una compra rechazada (D-16)',
+    description:
+      'Abre otro intento de cobro con una referencia nueva (payment.transactionId y session ' +
+      'cambian) por el mismo total, sin crear pedidos. Solo si el intento vigente fue rechazado, ' +
+      'anulado o con error, dentro del plazo de la compra (expiresAt) y con todos sus pedidos ' +
+      'vivos. Repetir la misma Idempotency-Key devuelve el mismo intento (200). Vencido el plazo, ' +
+      'hay que hacer una compra nueva.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: true,
+    description: 'UUID generado por el cliente para este intento de pago',
+  })
+  @ApiCreatedResponse({ type: CheckoutPaymentDto, description: 'Intento creado' })
+  @ApiOkResponse({ type: CheckoutPaymentDto, description: 'Repetición con la misma clave' })
+  @ApiBadRequestResponse({ description: 'IDEMPOTENCY_KEY_REQUIRED' })
+  @ApiNotFoundResponse({ description: 'CHECKOUT_NOT_FOUND o PAYMENT_NOT_FOUND' })
+  @ApiConflictResponse({
+    description:
+      'PAYMENT_ALREADY_APPROVED, PAYMENT_STILL_PENDING, PAYMENT_EXPIRED, ' +
+      'PAYMENT_RETRY_ORDERS_CLOSED o IDEMPOTENCY_KEY_REUSED',
+  })
+  async retryPayment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('checkoutId', checkoutIdPipe) checkoutId: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<CheckoutPaymentDto> {
+    if (!idempotencyKey || !isUUID(idempotencyKey)) throw PaymentsErrors.idempotencyKeyRequired()
+    const { payment, replayed } = await this.payments.retry(user.id, checkoutId, idempotencyKey)
+    res.status(replayed ? HttpStatus.OK : HttpStatus.CREATED)
+    return payment
   }
 
   @Get(':checkoutId')

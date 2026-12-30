@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { DEMO_PASSWORD } from '../src/database/seeds/demo-data.js'
 import { argon2Hasher, seedDemoData } from '../src/database/seeds/seed-demo-data.js'
 import { NotificationsService } from '../src/modules/notifications/notifications.service.js'
-import { type DemoUser, eventually, orderFlow, P } from './support/order-flow.js'
+import { demoId } from '../src/database/seeds/demo-id.js'
+import { D2, type DemoUser, eventually, orderFlow, P } from './support/order-flow.js'
 import { createTestApp, type TestApp } from './support/test-app.js'
 
 interface NotificationBody {
@@ -82,12 +83,14 @@ describe('Notificaciones (e2e)', () => {
 
   it('cancelación del cliente: avisa al restaurante y libera al domiciliario', async () => {
     const order = await flow.checkout()
+    // D-15: sin pago aprobado el restaurante aún no recibió el aviso de pedido nuevo.
+    await eventually(async () => {
+      expect(await messagesOf('courier', order.id)).toHaveLength(1)
+    })
+    expect(await messagesOf('restaurant', order.id)).toEqual([])
     await http().post(`/v1/orders/${order.id}/cancel`).set(auth('camila')).expect(200)
     const n = order.orderNumber
-    await expectMessages('restaurant', order.id, [
-      `Nuevo pedido ${n}; domiciliario asignado: Juan David.`,
-      `${n}: Cancelado`,
-    ])
+    await expectMessages('restaurant', order.id, [`${n}: Cancelado`])
     await expectMessages('courier', order.id, [
       `Te asignamos automáticamente el pedido ${n}.`,
       `Ya no tienes asignado el pedido ${n}.`,
@@ -206,5 +209,63 @@ describe('Notificaciones (e2e)', () => {
     )
     expect(row.status).toBe('CONFIRMED')
     expect(await messagesOf('camila', order.id)).not.toContain(`${order.orderNumber}: Confirmado`)
+  })
+
+  it('suspender un domiciliario o un restaurante con pedidos en curso avisa a los superadmins (D-20)', async () => {
+    const order = await flow.checkout('camila', 5, D2)
+    const adminMessages = async () =>
+      (await page('admin', '?limit=100')).items.map((item) => item.message)
+    const [{ id: courierUser }] = await flow.sql<Array<{ id: string }>>(
+      `SELECT user_id AS id FROM courier WHERE id = $1`,
+      [D2],
+    )
+    try {
+      await http()
+        .patch(`/v1/admin/users/${courierUser}/status`)
+        .set(auth('admin'))
+        .send({ active: false })
+        .expect(200)
+      await eventually(async () => {
+        expect(
+          (await adminMessages()).find(
+            (message) =>
+              message.startsWith('Se suspendió la cuenta de Andrea López (domiciliario)') &&
+              message.includes(order.orderNumber),
+          ),
+        ).toBeDefined()
+      })
+      // El pedido sigue igual: no se cancela ni se desasigna.
+      const [row] = await flow.sql<Array<{ status: string; courier_id: string | null }>>(
+        `SELECT o.status, d.courier_id FROM customer_order o JOIN delivery d ON d.order_id = o.id
+         WHERE o.id = $1`,
+        [order.id],
+      )
+      expect(row).toEqual({ status: 'PENDING', courier_id: D2 })
+
+      await http()
+        .patch(`/v1/admin/restaurants/${demoId('r2')}`)
+        .set(auth('admin'))
+        .send({ active: false })
+        .expect(200)
+      await eventually(async () => {
+        expect(
+          (await adminMessages()).find(
+            (message) =>
+              message.startsWith('Se suspendió el restaurante') &&
+              message.includes(order.orderNumber),
+          ),
+        ).toBeDefined()
+      })
+    } finally {
+      await http()
+        .patch(`/v1/admin/users/${courierUser}/status`)
+        .set(auth('admin'))
+        .send({ active: true })
+      await http()
+        .patch(`/v1/admin/restaurants/${demoId('r2')}`)
+        .set(auth('admin'))
+        .send({ active: true })
+      await flow.loginAll()
+    }
   })
 })

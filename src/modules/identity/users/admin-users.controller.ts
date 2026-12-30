@@ -80,7 +80,8 @@ export class AdminUsersController {
     summary: 'Activar o suspender una cuenta',
     description:
       'Suspender corta el acceso desde la siguiente petición (403 ACCOUNT_INACTIVE) y revoca sus ' +
-      'sesiones. No se puede suspender la propia cuenta ni al último superadministrador activo.',
+      'sesiones. No se puede suspender la propia cuenta ni al último superadministrador activo. ' +
+      'Sus pedidos en curso no se cancelan (D-20): los superadmins reciben un aviso con la lista.',
   })
   @ApiOkResponse({ type: UserResponseDto })
   @ApiBadRequestResponse({ description: 'VALIDATION_ERROR' })

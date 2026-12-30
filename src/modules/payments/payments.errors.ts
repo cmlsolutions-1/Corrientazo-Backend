@@ -36,6 +36,41 @@ export const PaymentsErrors = {
       'La firma del evento no es válida o el evento es demasiado viejo.',
       HttpStatus.UNAUTHORIZED,
     ),
+  // D-15: el restaurante no confirma ni prepara sin pago aprobado.
+  orderNotPaid: () =>
+    conflict(
+      'ORDER_PAYMENT_PENDING',
+      'El pago de este pedido todavía no está aprobado. Podrás confirmarlo cuando se apruebe.',
+    ),
+
+  // D-16: reintento del pago de una compra.
+  idempotencyKeyRequired: () =>
+    new DomainException(
+      'IDEMPOTENCY_KEY_REQUIRED',
+      'Falta el encabezado Idempotency-Key (un UUID por intento de pago).',
+      HttpStatus.BAD_REQUEST,
+      [{ field: 'Idempotency-Key', messages: ['Envía un UUID en el encabezado Idempotency-Key.'] }],
+    ),
+  idempotencyKeyReused: () =>
+    conflict(
+      'IDEMPOTENCY_KEY_REUSED',
+      'Esa Idempotency-Key ya se usó para otra operación. Genera una nueva para este intento.',
+    ),
+  retryAlreadyPaid: () =>
+    conflict('PAYMENT_ALREADY_APPROVED', 'El pago de esta compra ya fue aprobado.'),
+  retryExpired: () =>
+    conflict('PAYMENT_EXPIRED', 'El tiempo para pagar esta compra terminó. Haz una compra nueva.'),
+  retryStillPending: () =>
+    conflict(
+      'PAYMENT_STILL_PENDING',
+      'El intento de pago actual sigue pendiente. Termínalo o espera su resultado.',
+    ),
+  retryOrdersClosed: () =>
+    conflict(
+      'PAYMENT_RETRY_ORDERS_CLOSED',
+      'Uno de los pedidos de esta compra ya se cerró. Haz una compra nueva con lo que necesites.',
+    ),
+
   simulatorDisabled: () =>
     new DomainException('NOT_FOUND', 'Recurso no encontrado.', HttpStatus.NOT_FOUND),
 }

@@ -39,6 +39,7 @@ const EXPECTED_TABLES = [
   'customer_address',
   'customer_order',
   'delivery',
+  'delivery_assignment_rejection',
   'delivery_fee_tier',
   'menu_option_group',
   'notification',
@@ -66,7 +67,7 @@ const EXPECTED_TABLES = [
 
 /** Tablas con `updated_at`: cada una tiene su trigger `trg_<tabla>_updated_at` (schema.sql §13). */
 /** Tablas de solo inserción: trigger `trg_<tabla>_immutable` con fn_forbid_mutation (§13). */
-const INSERT_ONLY_TABLES = ['commission_rule', 'order_event']
+const INSERT_ONLY_TABLES = ['commission_rule', 'delivery_assignment_rejection', 'order_event']
 
 const UPDATED_AT_TABLES = [
   'app_user',
@@ -1164,7 +1165,8 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
         ['o-delivered', 'o-preparing', 'o-pending-payment'].map((key) => demoId(key)),
       ],
     )
-    expect(reputation).toEqual({ reviews: 1, notifications: 8 })
+    // D-15: el pedido pendiente de pago aún no le avisa al restaurante (7, no 8).
+    expect(reputation).toEqual({ reviews: 1, notifications: 7 })
     const rows = await dataSource.query<
       Array<{ status: string; charge: string; total: string; payments: string[] }>
     >(
@@ -1240,6 +1242,13 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(2) // AssignmentRejectionTriggers, AssignmentRejections
+    expect(
+      await count(
+        dataSource,
+        "SELECT count(*) AS n FROM pg_class WHERE relname = 'delivery_assignment_rejection'",
+      ),
+    ).toBe(0)
     await undo(2) // ReviewsNotificationsTriggers, ReviewsNotificationsSchema
     expect(
       await count(
@@ -1283,7 +1292,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 19)
+    await undo(projectMigrations.length - 21)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

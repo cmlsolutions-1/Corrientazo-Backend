@@ -38,6 +38,11 @@ export const LogisticsErrors = {
   // Domiciliario: flujo de la entrega
   assignmentNotPending: () =>
     conflict('ASSIGNMENT_NOT_PENDING', 'Esta asignación ya fue aceptada.'),
+  rejectNotAllowed: () =>
+    conflict(
+      'ASSIGNMENT_REJECT_NOT_ALLOWED',
+      'Ya aceptaste este pedido: si no puedes hacerlo, reporta una novedad.',
+    ),
   assignmentNotAccepted: () =>
     conflict('ASSIGNMENT_NOT_ACCEPTED', 'Primero acepta la asignación de este pedido.'),
   deliveryClosed: () => conflict('DELIVERY_CLOSED', 'Este pedido ya no está activo.'),

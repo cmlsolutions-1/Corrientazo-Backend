@@ -31,6 +31,10 @@ export class CompositeOrderLifecycleHooks extends OrderLifecycleHooks {
     return deferred
   }
 
+  async beforeStatusChange(manager: EntityManager, change: OrderStatusChange): Promise<void> {
+    for (const hook of this.hooks) await hook.beforeStatusChange(manager, change)
+  }
+
   async statusChanged(manager: EntityManager, change: OrderStatusChange): Promise<DeferredEvent[]> {
     const deferred: DeferredEvent[] = []
     for (const hook of this.hooks) deferred.push(...(await hook.statusChanged(manager, change)))

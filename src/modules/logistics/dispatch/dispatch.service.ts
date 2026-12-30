@@ -40,7 +40,8 @@ export class DispatchService {
 
   async candidates(
     origin: DispatchOrigin,
-    options: { manager?: EntityManager; lock?: boolean } = {},
+    /** `exclude`: domiciliarios que no se consideran (D-5: los que ya rechazaron el pedido). */
+    options: { manager?: EntityManager; lock?: boolean; exclude?: readonly string[] } = {},
   ): Promise<RankedCandidate[]> {
     const manager = options.manager ?? this.dataSource.manager
     const rows = await manager.query<CandidateRow[]>(
@@ -50,9 +51,10 @@ export class DispatchService {
        WHERE c.city_id = $1 AND c.available AND u.active
          AND NOT EXISTS (SELECT 1 FROM courier_incident i
                          WHERE i.courier_id = c.id AND i.resolved_at IS NULL)
+         AND NOT (c.id = ANY($2::uuid[]))
        ORDER BY c.id
        ${options.lock ? 'FOR UPDATE OF c' : ''}`,
-      [origin.cityId],
+      [origin.cityId, [...(options.exclude ?? [])]],
     )
     if (!rows.length) return []
     const loads = await activeLoads(

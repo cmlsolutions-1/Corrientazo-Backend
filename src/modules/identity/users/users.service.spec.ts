@@ -1,4 +1,6 @@
+import type { EventEmitter2 } from '@nestjs/event-emitter'
 import type { DataSource } from 'typeorm'
+import { ACCOUNT_EVENTS, AccountSuspendedEvent } from '../events/account-events.js'
 import type { PasswordHasher } from '../auth/password-hasher.js'
 import type { PasswordResetService } from '../auth/password-reset.service.js'
 import type { SessionService } from '../auth/session.service.js'
@@ -26,27 +28,45 @@ function setup(target: ReturnType<typeof user> | null, activeAdmins: string[] = 
     manager: { findOneByOrFail: vi.fn().mockResolvedValue(target) },
   } as unknown as DataSource
   const sessions = { revokeAll: vi.fn().mockResolvedValue(undefined) }
+  const events = { emit: vi.fn() }
   const service = new UsersService(
     dataSource,
     {} as PasswordHasher,
     {} as PasswordResetService,
     sessions as unknown as SessionService,
+    events as unknown as EventEmitter2,
   )
-  return { service, manager, sessions }
+  return { service, manager, sessions, events }
 }
 
 describe('UsersService.setActive', () => {
-  it('suspender revoca las sesiones en la misma transacción', async () => {
-    const { service, manager, sessions } = setup(user('u1'))
+  it('suspender revoca las sesiones en la misma transacción y avisa después (D-20)', async () => {
+    const { service, manager, sessions, events } = setup(user('u1'))
     await service.setActive('admin', 'u1', false)
-    expect(manager.update).toHaveBeenCalledWith(expect.anything(), { id: 'u1' }, { active: false })
+    expect(manager.update).toHaveBeenCalledWith(
+      expect.anything(),
+      { id: 'u1', active: true },
+      { active: false },
+    )
     expect(sessions.revokeAll).toHaveBeenCalledWith('u1', manager)
+    expect(events.emit).toHaveBeenCalledWith(
+      ACCOUNT_EVENTS.suspended,
+      new AccountSuspendedEvent('u1', 'CUSTOMER', 'admin'),
+    )
   })
 
-  it('activar no toca las sesiones', async () => {
-    const { service, sessions } = setup(user('u1'))
+  it('suspender una cuenta ya suspendida no vuelve a avisar', async () => {
+    const { service, manager, events } = setup(user('u1'))
+    manager.update.mockResolvedValueOnce({ affected: 0 })
+    await service.setActive('admin', 'u1', false)
+    expect(events.emit).not.toHaveBeenCalled()
+  })
+
+  it('activar no toca las sesiones ni avisa', async () => {
+    const { service, sessions, events } = setup(user('u1'))
     await service.setActive('admin', 'u1', true)
     expect(sessions.revokeAll).not.toHaveBeenCalled()
+    expect(events.emit).not.toHaveBeenCalled()
   })
 
   it('nadie se suspende a sí mismo', async () => {

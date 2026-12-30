@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
-import { type EntityManager, In } from 'typeorm'
+import { type EntityManager, In, Not } from 'typeorm'
 import { Checkout } from '../ordering/entities/checkout.entity.js'
 import { CustomerOrder } from '../ordering/entities/customer-order.entity.js'
 import { OrderEvent } from '../ordering/entities/order-event.entity.js'
@@ -15,7 +15,12 @@ import {
   RefundRequestedEvent,
 } from './events/payment-events.js'
 import { PaymentGateway } from './gateway/payment-gateway.js'
-import { APPROVABLE_PAYMENT_STATUSES, conceptAmount } from './payment-state.js'
+import {
+  APPROVABLE_PAYMENT_STATUSES,
+  conceptAmount,
+  DUPLICATE_CHARGE_DETAIL,
+  EXPIRED_DETAIL,
+} from './payment-state.js'
 
 const CURRENCY = 'COP'
 const REFUND_PENDING_DETAIL =
@@ -29,6 +34,10 @@ const REFUND_PENDING_DETAIL =
  * Concurrencia: aprobar y liberar un pedido bloquean primero las filas `order_payment` (FOR UPDATE)
  * y solo después leen el estado del pedido, así que un pago y una cancelación simultáneos se
  * serializan y el segundo ve lo que hizo el primero (el reembolso se crea una sola vez).
+ *
+ * Lo que mira o cambia los intentos de cobro de una compra (webhook, recaudo manual, reintento y
+ * expiración) bloquea antes la fila del checkout (`lockCheckout`). Orden de bloqueo en todos:
+ * checkout → cobros → pedidos → `order_payment`; así no se cruzan.
  */
 @Injectable()
 export class PaymentLedger {
@@ -65,9 +74,87 @@ export class PaymentLedger {
   }
 
   /**
-   * El cobro de la compra quedó aprobado (el llamador ya actualizó la transacción): aprueba los
-   * conceptos de todos sus pedidos. Si alguno ya estaba rechazado o cancelado, el dinero igual llegó:
-   * queda aprobado y con un reembolso pendiente (D-13).
+   * Bloquea la compra (`FOR NO KEY UPDATE`: no choca con las FK que la referencian, como el
+   * reembolso que inserta una cancelación). Devuelve su dueño y su fecha, o null si no existe.
+   */
+  async lockCheckout(
+    manager: EntityManager,
+    checkoutId: string,
+  ): Promise<{ userId: string; createdAt: Date } | null> {
+    const rows = await manager.query<Array<{ user_id: string; created_at: Date }>>(
+      'SELECT user_id, created_at FROM checkout WHERE id = $1 FOR NO KEY UPDATE',
+      [checkoutId],
+    )
+    return rows.length ? { userId: rows[0].user_id, createdAt: rows[0].created_at } : null
+  }
+
+  /** Los intentos de cobro de la compra, del más viejo al más reciente. */
+  charges(manager: EntityManager, checkoutId: string, lock = false): Promise<PaymentTransaction[]> {
+    return manager.find(PaymentTransaction, {
+      where: { checkoutId, transactionType: 'CHARGE' },
+      order: { createdAt: 'ASC', id: 'ASC' },
+      ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}),
+    })
+  }
+
+  /**
+   * Plazo vencido (D-12): anula los intentos PENDING de la compra con `EXPIRED_DETAIL`. El
+   * llamador ya bloqueó la compra. Devuelve 'PAID' si algún intento está aprobado (no se toca
+   * nada: el dinero manda) o 'EXPIRED'.
+   */
+  async expireCharges(manager: EntityManager, checkoutId: string): Promise<'PAID' | 'EXPIRED'> {
+    const charges = await this.charges(manager, checkoutId, true)
+    if (charges.some((charge) => charge.status === 'APPROVED')) return 'PAID'
+    await manager
+      .createQueryBuilder()
+      .update(PaymentTransaction)
+      .set({ status: 'VOIDED', statusDetail: EXPIRED_DETAIL })
+      .where(`checkout_id = :checkoutId AND transaction_type = 'CHARGE' AND status = 'PENDING'`, {
+        checkoutId,
+      })
+      .execute()
+    return 'EXPIRED'
+  }
+
+  /** Nuevo intento de cobro (D-16) por el mismo monto: la suma de los totales de la compra. */
+  async openRetry(
+    manager: EntityManager,
+    checkoutId: string,
+    idempotencyKey: string,
+    actorUserId: string,
+  ): Promise<string> {
+    const orders = await manager.find(CustomerOrder, {
+      where: { checkoutId },
+      order: { id: 'ASC' },
+    })
+    const amount = orders.reduce((sum, order) => sum + order.totalAmount, 0n)
+    const id = randomUUID()
+    await manager.insert(PaymentTransaction, {
+      id,
+      checkoutId,
+      transactionType: 'CHARGE',
+      gateway: this.gateway.name,
+      idempotencyKey,
+      amount,
+      currency: CURRENCY,
+    })
+    for (const order of orders) {
+      await manager.insert(OrderEvent, {
+        orderId: order.id,
+        eventType: 'PAYMENT_STATUS_CHANGED',
+        actorUserId,
+        description: 'Nuevo intento de pago',
+        metadata: { status: 'PENDING', transactionId: id },
+      })
+    }
+    return id
+  }
+
+  /**
+   * El cobro de la compra quedó aprobado (el llamador ya actualizó la transacción y bloqueó la
+   * compra): aprueba los conceptos de todos sus pedidos. Si alguno ya estaba rechazado o cancelado,
+   * el dinero igual llegó: queda aprobado y con un reembolso pendiente (D-13). Si otro intento de la
+   * misma compra ya estaba aprobado, este es un cobro duplicado: se reembolsa entero (D-16).
    */
   async approveCharge(
     manager: EntityManager,
@@ -75,6 +162,16 @@ export class PaymentLedger {
     actorUserId: string | null,
     source: PaymentSource,
   ): Promise<DeferredEvent[]> {
+    const duplicate = await manager.exists(PaymentTransaction, {
+      where: {
+        checkoutId: charge.checkoutId,
+        transactionType: 'CHARGE',
+        status: 'APPROVED',
+        id: Not(charge.id),
+      },
+    })
+    if (duplicate) return [await this.refundDuplicate(manager, charge)]
+
     const payments = await manager
       .createQueryBuilder(OrderPayment, 'op')
       .innerJoin(CustomerOrder, 'o', 'o.id = op.order_id')
@@ -123,11 +220,42 @@ export class PaymentLedger {
         if (refund) deferred.push(refund)
       }
     }
+    const approvedOrders = orders
+      .filter((order) => toApprove.some((p) => p.orderId === order.id))
+      .map((order) => ({ orderId: order.id, released: RELEASING_STATUSES.includes(order.status) }))
     deferred.push({
       name: PAYMENT_EVENTS.checkoutApproved,
-      payload: new CheckoutPaymentApprovedEvent(charge.checkoutId, charge.id, source),
+      payload: new CheckoutPaymentApprovedEvent(
+        charge.checkoutId,
+        charge.id,
+        source,
+        approvedOrders,
+      ),
     })
     return deferred
+  }
+
+  /** Reembolso del cobro entero, sin pedido (`order_id` NULL): el dinero de un intento de más. */
+  private async refundDuplicate(
+    manager: EntityManager,
+    charge: PaymentTransaction,
+  ): Promise<DeferredEvent> {
+    const refundId = randomUUID()
+    await manager.insert(PaymentTransaction, {
+      id: refundId,
+      checkoutId: charge.checkoutId,
+      orderId: null,
+      transactionType: 'REFUND',
+      gateway: charge.gateway,
+      idempotencyKey: randomUUID(),
+      amount: charge.amount,
+      currency: charge.currency,
+      statusDetail: DUPLICATE_CHARGE_DETAIL,
+    })
+    return {
+      name: PAYMENT_EVENTS.refundRequested,
+      payload: new RefundRequestedEvent(refundId, null, charge.checkoutId),
+    }
   }
 
   /**

@@ -1,4 +1,5 @@
-import type { UserRole } from '../identity/entities/app-user.entity.js'
+import type { ActorRole } from '../ordering/events/order-events.js'
+import type { SystemReason } from '../ordering/order-lifecycle.hooks.js'
 import type { AssignmentSource } from '../logistics/events/delivery-events.js'
 import type { OrderStatus } from '../ordering/entities/customer-order.entity.js'
 import { STATUS_LABEL } from '../ordering/order-state-machine.js'
@@ -14,7 +15,10 @@ export const NotificationMessages = {
       ? `Nuevo pedido ${orderNumber}; domiciliario asignado: ${courierName}.`
       : `Nuevo pedido ${orderNumber}.`,
 
-  statusChanged: (orderNumber: string, to: OrderStatus) => {
+  statusChanged: (orderNumber: string, to: OrderStatus, reason?: SystemReason) => {
+    if (reason === 'PAYMENT_EXPIRED') {
+      return `${orderNumber}: Cancelado. El pago no se aprobó a tiempo; si aún lo quieres, haz una compra nueva.`
+    }
     if (to === 'ON_THE_WAY') return `${orderNumber} fue recogido y va en camino.`
     if (to === 'DELIVERED') return `${orderNumber} fue entregado. Ya puedes reseñarlo.`
     return `${orderNumber}: ${STATUS_LABEL[to]}`
@@ -36,7 +40,26 @@ export const NotificationMessages = {
 
   payoutPaid: (orderNumber: string) =>
     `${orderNumber}: Corrientazo registró el pago de tu liquidación.`,
+
+  /** D-5: al superadmin, cuando nadie más puede tomar el pedido. */
+  needsCourier: (orderNumber: string) =>
+    `${orderNumber}: el domiciliario rechazó la asignación y no hay otro disponible. Asígnalo manualmente.`,
+
+  /** D-20: al superadmin, con los pedidos en curso del suspendido. */
+  suspendedWithOrders: (subject: string, orderNumbers: readonly string[]) => {
+    const shown = orderNumbers.slice(0, MAX_LISTED).join(', ')
+    const more =
+      orderNumbers.length > MAX_LISTED ? ` y ${orderNumbers.length - MAX_LISTED} más` : ''
+    return `Se suspendió ${subject} con pedidos en curso: ${shown}${more}. No se cancelaron; reasígnalos o gestiónalos.`
+  },
+
+  /** D-26: al restaurante, por cada reseña nueva (sin el texto: lo lee en su panel). */
+  reviewReceived: (orderNumber: string, foodRating: number) =>
+    `${orderNumber}: recibiste una reseña nueva (comida: ${foodRating} de 5).`,
 }
+
+/** Cuántos números de pedido se listan en un aviso de suspensión (el texto tiene un límite). */
+const MAX_LISTED = 15
 
 export type StatusRecipient = 'CUSTOMER' | 'RESTAURANT'
 
@@ -44,11 +67,14 @@ export type StatusRecipient = 'CUSTOMER' | 'RESTAURANT'
  * A quién se avisa un cambio de estado. Nadie recibe aviso de lo que hizo él mismo:
  * - El cliente, de todo cambio que no hizo él. NOT_RECEIVED no: lo avisa `delivery.failed`, con
  *   el motivo, al cliente, al restaurante y a los superadmins.
- * - El restaurante, de una cancelación que no hizo él (hallazgo 8). Al domiciliario se le avisa
+ * - El restaurante, de una cancelación que no hizo él (hallazgo 8), salvo la del sistema. Al domiciliario se le avisa
  *   por `delivery.courier-unassigned` (D-6).
  */
-export function statusChangeRecipients(to: OrderStatus, actorRole: UserRole): StatusRecipient[] {
+export function statusChangeRecipients(to: OrderStatus, actorRole: ActorRole): StatusRecipient[] {
   if (to === 'NOT_RECEIVED') return []
+  // Cancelación por pago vencido (D-12): solo el cliente; el restaurante nunca recibió el pedido
+  // como nuevo (el aviso llega con el pago aprobado, D-15).
+  if (actorRole === 'SYSTEM') return ['CUSTOMER']
   const recipients: StatusRecipient[] = []
   if (actorRole !== 'CUSTOMER') recipients.push('CUSTOMER')
   if (to === 'CANCELLED' && actorRole !== 'RESTAURANT') recipients.push('RESTAURANT')

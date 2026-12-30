@@ -14,7 +14,7 @@ import {
   ASSIGNMENT_STATUSES,
   type AssignmentStatus,
 } from '../../logistics/entities/delivery.entity.js'
-import { OrderPaymentStatusDto } from '../../payments/dto/payment.dto.js'
+import { OrderPaymentStatusDto, ProviderOrderPaymentDto } from '../../payments/dto/payment.dto.js'
 import { ORDER_STATUSES, type OrderStatus } from '../entities/customer-order.entity.js'
 import { ORDER_EVENT_TYPES, type OrderEventType } from '../entities/order-event.entity.js'
 
@@ -154,9 +154,16 @@ export class RestaurantOrderSummaryDto {
   @ApiProperty({
     enum: ORDER_STATUSES,
     isArray: true,
-    description: 'Estados a los que el restaurante puede llevarlo (POST …/transitions)',
+    description:
+      'Estados a los que el restaurante puede llevarlo (POST …/transitions). Sin pago aprobado ' +
+      'no incluye CONFIRMED ni PREPARING (D-15)',
   })
   allowedTransitions: OrderStatus[]
+  @ApiProperty({
+    type: ProviderOrderPaymentDto,
+    description: '"Esperando pago" o "Pagado" (D-15); sin montos ni referencias',
+  })
+  payment: ProviderOrderPaymentDto
   @ApiProperty({ type: OrderCustomerDto }) customer: OrderCustomerDto
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) scheduledFor: string | null
   @ApiProperty() prepEstimateMinutes: number

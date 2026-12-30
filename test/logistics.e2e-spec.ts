@@ -7,6 +7,7 @@ import { DEMO_PASSWORD } from '../src/database/seeds/demo-data.js'
 import { demoId } from '../src/database/seeds/demo-id.js'
 import { argon2Hasher, seedDemoData } from '../src/database/seeds/seed-demo-data.js'
 import { DELIVERY_EVENTS } from '../src/modules/logistics/events/delivery-events.js'
+import { eventually } from './support/order-flow.js'
 import { createTestApp, type TestApp } from './support/test-app.js'
 
 const ARMENIA = '4779d7bf-e0d4-50c4-ab81-2ac52d96496c'
@@ -89,7 +90,14 @@ describe('Logística (e2e)', () => {
   const order = async (who = 'camila', product = 1) => {
     const response = await checkout(who, product)
     expect(response.status).toBe(201)
-    const id = (response.body as { orders: Array<{ id: string }> }).orders[0].id
+    const body = response.body as { id: string; orders: Array<{ id: string }> }
+    const id = body.orders[0].id
+    // D-15: el restaurante solo prepara pedidos pagados; el admin corrobora el recaudo.
+    await http()
+      .post(`/v1/admin/checkouts/${body.id}/collection`)
+      .set(auth('admin'))
+      .send({ reference: `RECAUDO-${randomUUID()}` })
+      .expect(200)
     const [row] = await sql<Array<{ courier_id: string | null }>>(
       'SELECT courier_id FROM delivery WHERE order_id = $1',
       [id],
@@ -266,6 +274,7 @@ describe('Logística (e2e)', () => {
       expect(finished.history.map((event) => event.type)).toEqual([
         'CREATED',
         'COURIER_ASSIGNED',
+        'PAYMENT_STATUS_CHANGED', // D-15: pagado antes de que el restaurante confirme
         'ASSIGNMENT_ACCEPTED',
         'NAVIGATION_STARTED',
         'STATUS_CHANGED',
@@ -498,6 +507,114 @@ describe('Logística (e2e)', () => {
         await setAvailable(D2, true)
         await http().delete('/v1/cart').set(auth('laura'))
       }
+    })
+  })
+
+  describe('rechazo de la asignación (D-5)', () => {
+    const reject = (who: string, id: string, reason = 'Estoy lejos del restaurante.') =>
+      courierPost(who, id, 'reject', { reason })
+    const deliveryOf = async (id: string) =>
+      (
+        await sql<Array<{ courier_id: string | null; assignment_status: string }>>(
+          'SELECT courier_id, assignment_status FROM delivery WHERE order_id = $1',
+          [id],
+        )
+      )[0]
+    const withAvailable = async (ids: string[], work: () => Promise<void>) => {
+      const before = await sql<Array<{ id: string; available: boolean }>>(
+        'SELECT id, available FROM courier',
+      )
+      await sql('UPDATE courier SET available = (id = ANY($1::uuid[]))', [ids])
+      try {
+        await work()
+      } finally {
+        for (const row of before) await setAvailable(row.id, row.available)
+      }
+    }
+
+    it('reasigna al siguiente disponible, excluye a quien ya rechazó y si no hay nadie avisa al admin', async () => {
+      await withAvailable([D1, D2], async () => {
+        const created = await order()
+        const first = created.courierId!
+        expect([D1, D2]).toContain(first)
+        await reject(tokenOfCourier[first], created.id).expect(204)
+        const second = (await deliveryOf(created.id)).courier_id!
+        expect([D1, D2].filter((id) => id !== first)).toEqual([second])
+        // El que rechazó ya no lo ve; el nuevo sí.
+        await courierPost(tokenOfCourier[first], created.id, 'accept').expect(404)
+
+        // El segundo también rechaza: el primero está excluido y no hay otro → sin domiciliario.
+        await reject(tokenOfCourier[second], created.id, 'Se me dañó la moto.').expect(204)
+        expect(await deliveryOf(created.id)).toEqual({
+          courier_id: null,
+          assignment_status: 'UNASSIGNED',
+        })
+        const rejections = (
+          await http()
+            .get(`/v1/admin/orders/${created.id}/assignment-rejections`)
+            .set(auth('admin'))
+            .expect(200)
+        ).body as Array<{ courier: { id: string }; reason: string; rejectedAt: string }>
+        expect(rejections.map((row) => [row.courier.id, row.reason])).toEqual([
+          [first, 'Estoy lejos del restaurante.'],
+          [second, 'Se me dañó la moto.'],
+        ])
+        expect(
+          await count(
+            `SELECT count(*) AS n FROM order_event
+             WHERE order_id = $1 AND event_type = 'ASSIGNMENT_REJECTED'`,
+            [created.id],
+          ),
+        ).toBe(2)
+        await eventually(async () => {
+          expect(
+            await count(
+              `SELECT count(*) AS n FROM notification n JOIN app_user u ON u.id = n.user_id
+               WHERE n.order_id = $1 AND u.role = 'SUPERADMIN'
+                 AND n.message LIKE '%no hay otro disponible%'`,
+              [created.id],
+            ),
+          ).toBeGreaterThanOrEqual(1)
+        })
+        // El cliente y el restaurante no ven los rechazos.
+        const customer = JSON.stringify(await customerDetail(created.id))
+        expect(customer).not.toContain('ASSIGNMENT_REJECTED')
+        expect(customer).not.toContain('moto')
+        await http()
+          .get(`/v1/admin/orders/${created.id}/assignment-rejections`)
+          .set(auth('restaurant'))
+          .expect(403)
+      })
+    })
+
+    it('después de aceptar ya no se rechaza (409); motivo vacío 400; ajeno 404', async () => {
+      await withAvailable([D1], async () => {
+        const created = await order()
+        await reject('courier', created.id, '  ').expect(400)
+        await reject('courier2', created.id).expect(404)
+        await courierPost('courier', created.id, 'accept').expect(200)
+        const late = await reject('courier', created.id).expect(409)
+        expect((late.body as { code: string }).code).toBe('ASSIGNMENT_REJECT_NOT_ALLOWED')
+        expect(await deliveryOf(created.id)).toEqual({
+          courier_id: D1,
+          assignment_status: 'ACCEPTED',
+        })
+      })
+    })
+
+    it('dos rechazos simultáneos del mismo domiciliario dejan una sola constancia', async () => {
+      await withAvailable([D1, D2], async () => {
+        const created = await order()
+        const who = tokenOfCourier[created.courierId!]
+        const responses = await Promise.all([reject(who, created.id), reject(who, created.id)])
+        expect(responses.map((response) => response.status).sort()).toEqual([204, 404])
+        expect(
+          await count(
+            'SELECT count(*) AS n FROM delivery_assignment_rejection WHERE order_id = $1',
+            [created.id],
+          ),
+        ).toBe(1)
+      })
     })
   })
 

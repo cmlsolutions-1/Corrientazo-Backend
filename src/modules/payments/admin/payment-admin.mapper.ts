@@ -50,12 +50,13 @@ export function toAdminCharge(charge: PaymentTransaction): AdminChargeDto {
   }
 }
 
-/** Requiere `order.restaurant`, `checkout.user` y `confirmedBy`. */
+/** Requiere `order.restaurant`, `checkout.user` y `confirmedBy`. Sin pedido = cobro duplicado. */
 export function toAdminRefund(refund: PaymentTransaction): AdminRefundDto {
   return {
     id: refund.id,
     checkoutId: refund.checkoutId,
-    order: toOrder(refund.order!),
+    reason: refund.orderId ? 'ORDER_RELEASED' : 'DUPLICATE_CHARGE',
+    order: refund.order ? toOrder(refund.order) : null,
     customer: payer(refund.checkout?.user),
     amount: refund.amount.toString(),
     currency: refund.currency,

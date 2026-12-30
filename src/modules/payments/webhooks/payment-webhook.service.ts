@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource } from '@nestjs/typeorm'
 import { isUUID } from 'class-validator'
-import type { DataSource } from 'typeorm'
+import type { DataSource, EntityManager } from 'typeorm'
 import type { DeferredEvent } from '../../ordering/order-lifecycle.hooks.js'
 import type { WebhookOutcome } from '../dto/payment.dto.js'
 import { PaymentTransaction } from '../entities/payment-transaction.entity.js'
@@ -15,7 +15,7 @@ import {
 } from '../gateway/payment-gateway.js'
 import { toCents } from '../gateway/wompi-signatures.js'
 import { PaymentLedger } from '../payment-ledger.service.js'
-import { chargeTransition } from '../payment-state.js'
+import { chargeTransition, effectiveCharge } from '../payment-state.js'
 import { PaymentsErrors } from '../payments.errors.js'
 
 const MAX_DETAIL = 300
@@ -62,10 +62,19 @@ export class PaymentWebhookService {
     let deferred: DeferredEvent[] = []
     const outcome = await this.dataSource.transaction(async (manager) => {
       await this.ledger.lockReferences(manager)
-      const charge = await manager.findOne(PaymentTransaction, {
+      // La referencia puede ser de cualquier intento de la compra (D-16): primero la compra y
+      // después el cobro, en el mismo orden que el reintento y la expiración.
+      const target = await manager.findOne(PaymentTransaction, {
+        select: { id: true, checkoutId: true },
         where: { id: transaction.reference, transactionType: 'CHARGE' },
-        lock: { mode: 'pessimistic_write' },
       })
+      if (target) await this.ledger.lockCheckout(manager, target.checkoutId)
+      const charge =
+        target &&
+        (await manager.findOne(PaymentTransaction, {
+          where: { id: target.id },
+          lock: { mode: 'pessimistic_write' },
+        }))
       if (!charge) {
         this.logger.warn({
           msg: 'Evento de un cobro inexistente',
@@ -121,7 +130,8 @@ export class PaymentWebhookService {
       )
       if (status === 'APPROVED') {
         deferred = await this.ledger.approveCharge(manager, charge, null, 'WEBHOOK')
-      } else if (status !== 'PENDING') {
+      } else if (status !== 'PENDING' && (await this.isCurrentAttempt(manager, charge))) {
+        // Solo se avisa el rechazo del intento vigente (el de un intento viejo ya no importa).
         deferred = [
           {
             name: PAYMENT_EVENTS.checkoutNotApproved,
@@ -138,6 +148,14 @@ export class PaymentWebhookService {
     })
     for (const event of deferred) this.events.emit(event.name, event.payload)
     return outcome
+  }
+
+  private async isCurrentAttempt(
+    manager: EntityManager,
+    charge: PaymentTransaction,
+  ): Promise<boolean> {
+    const charges = await this.ledger.charges(manager, charge.checkoutId)
+    return effectiveCharge(charges)?.id === charge.id
   }
 
   private parse(body: unknown, headerChecksum: string | undefined, now: Date): ParsedEvent {

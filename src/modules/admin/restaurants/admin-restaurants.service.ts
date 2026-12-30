@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { Injectable } from '@nestjs/common'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource } from '@nestjs/typeorm'
 import { type DataSource, type EntityManager, In } from 'typeorm'
 import type { Page } from '../../../common/pagination/page.dto.js'
@@ -13,6 +14,10 @@ import {
   RestaurantMealService,
 } from '../../restaurants/entities/restaurant-meal-service.entity.js'
 import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
+import {
+  RESTAURANT_EVENTS,
+  RestaurantSuspendedEvent,
+} from '../../restaurants/events/restaurant-events.js'
 import { ServiceSchedule } from '../../restaurants/entities/service-schedule.entity.js'
 import { City } from '../../territory/entities/city.entity.js'
 import type {
@@ -45,6 +50,7 @@ export class AdminRestaurantsService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly users: UsersService,
     private readonly settlements: SettlementService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async list(query: AdminRestaurantsQueryDto): Promise<Page<AdminRestaurantDto>> {
@@ -111,18 +117,36 @@ export class AdminRestaurantsService {
     return this.detail(restaurantId)
   }
 
-  /** La comisión nueva aplica solo a los pedidos futuros: cada pedido guarda la suya. */
-  async update(id: string, dto: UpdateAdminRestaurantDto): Promise<AdminRestaurantDto> {
-    if (!(await this.dataSource.manager.existsBy(Restaurant, { id }))) {
-      throw FinanceErrors.restaurantNotFound()
-    }
-    const changes: Partial<Restaurant> = {}
+  /**
+   * La comisión nueva aplica solo a los pedidos futuros: cada pedido guarda la suya. Suspender no
+   * cancela los pedidos en curso (D-20): se avisa a los superadmins con la lista.
+   */
+  async update(
+    id: string,
+    dto: UpdateAdminRestaurantDto,
+    actorUserId: string | null = null,
+  ): Promise<AdminRestaurantDto> {
+    const manager = this.dataSource.manager
+    if (!(await manager.existsBy(Restaurant, { id }))) throw FinanceErrors.restaurantNotFound()
     if (dto.serviceCommissionPct !== undefined) {
-      changes.serviceCommissionPct = dto.serviceCommissionPct.toFixed(2)
+      await manager.update(
+        Restaurant,
+        { id },
+        { serviceCommissionPct: dto.serviceCommissionPct.toFixed(2) },
+      )
     }
-    if (dto.active !== undefined) changes.active = dto.active
-    if (Object.keys(changes).length) {
-      await this.dataSource.manager.update(Restaurant, { id }, changes)
+    if (dto.active !== undefined) {
+      // Condicional: de dos suspensiones simultáneas, solo una cambia la fila y avisa.
+      const result = await manager.update(
+        Restaurant,
+        { id, active: !dto.active },
+        {
+          active: dto.active,
+        },
+      )
+      if (!dto.active && result.affected === 1) {
+        this.events.emit(RESTAURANT_EVENTS.suspended, new RestaurantSuspendedEvent(id, actorUserId))
+      }
     }
     return this.detail(id)
   }

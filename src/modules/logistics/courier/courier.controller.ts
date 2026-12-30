@@ -41,6 +41,7 @@ import {
   LocationDto,
   NavigationDto,
   QrScanDto,
+  RejectAssignmentDto,
   ReportIncidentDto,
 } from '../dto/courier.dto.js'
 import { LogisticsErrors } from '../logistics.errors.js'
@@ -139,7 +140,9 @@ export class CourierController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Aceptar la asignación',
-    description: 'D-5 (provisional): no se puede rechazar; ante un problema, reporta una novedad.',
+    description:
+      'D-5: antes de aceptar se puede rechazar (POST …/reject); después, ante un problema, se ' +
+      'reporta una novedad.',
   })
   @ApiOkResponse({ type: CourierDeliveryDto })
   @ApiNotFoundResponse({ description: 'DELIVERY_NOT_FOUND' })
@@ -149,6 +152,28 @@ export class CourierController {
     @Param('orderId', orderIdPipe) orderId: string,
   ): Promise<CourierDeliveryDto> {
     return this.deliveries.accept(user.id, orderId)
+  }
+
+  @Post('deliveries/:orderId/reject')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Rechazar una asignación que aún no acepté (D-5)',
+    description:
+      'Con motivo. El pedido pasa automáticamente al siguiente domiciliario disponible (mismas ' +
+      'reglas de la asignación automática, sin los que ya lo rechazaron); si no queda ninguno, ' +
+      'queda sin domiciliario y se avisa al superadministrador. Después el pedido ya no aparece en ' +
+      'mi ruta. Una asignación ya aceptada no se rechaza: se reporta una novedad.',
+  })
+  @ApiNoContentResponse()
+  @ApiBadRequestResponse({ description: 'VALIDATION_ERROR' })
+  @ApiNotFoundResponse({ description: 'DELIVERY_NOT_FOUND (también si es de otro domiciliario)' })
+  @ApiConflictResponse({ description: 'ASSIGNMENT_REJECT_NOT_ALLOWED o DELIVERY_CLOSED' })
+  async reject(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('orderId', orderIdPipe) orderId: string,
+    @Body() dto: RejectAssignmentDto,
+  ): Promise<void> {
+    await this.deliveries.reject(user.id, orderId, dto.reason)
   }
 
   @Post('deliveries/:orderId/navigation')

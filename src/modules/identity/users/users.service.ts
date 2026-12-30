@@ -1,4 +1,5 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource } from '@nestjs/typeorm'
 import type { DataSource, EntityManager } from 'typeorm'
 import type { Page } from '../../../common/pagination/page.dto.js'
@@ -17,6 +18,7 @@ import type {
 } from '../dto/auth.dto.js'
 import { UserResponseDto } from '../dto/user-response.dto.js'
 import { AppUser } from '../entities/app-user.entity.js'
+import { ACCOUNT_EVENTS, AccountSuspendedEvent } from '../events/account-events.js'
 
 /** Mensaje de customer-profile.tsx al cambiar el correo por uno ajeno. */
 export const EMAIL_BELONGS_TO_OTHER = 'Este correo ya pertenece a otra cuenta.'
@@ -49,6 +51,7 @@ export class UsersService {
     private readonly hasher: PasswordHasher,
     private readonly passwordReset: PasswordResetService,
     private readonly sessions: SessionService,
+    private readonly events: EventEmitter2,
   ) {}
 
   async getMe(userId: string): Promise<UserResponseDto> {
@@ -115,8 +118,12 @@ export class UsersService {
    * sí mismo, y siempre queda un superadministrador activo: los activos se bloquean (en orden) para
    * que dos suspensiones simultáneas no dejen la plataforma sin ninguno.
    */
+  /**
+   * Suspender o reactivar. Suspender no cancela los pedidos en curso (D-20): después del commit se
+   * emite `account.suspended` y los superadmins reciben la lista para gestionarlos.
+   */
   async setActive(actorUserId: string, userId: string, active: boolean): Promise<UserResponseDto> {
-    await this.dataSource.transaction(async (manager) => {
+    const suspended = await this.dataSource.transaction(async (manager) => {
       const user = await manager.findOne(AppUser, {
         where: { id: userId },
         select: { id: true, role: true },
@@ -136,9 +143,17 @@ export class UsersService {
           throw UserErrors.lastSuperadmin()
         }
       }
-      await manager.update(AppUser, { id: userId }, { active })
+      // Condicional: de dos suspensiones simultáneas, solo una cambia la cuenta y avisa.
+      const result = await manager.update(AppUser, { id: userId, active: !active }, { active })
       if (!active) await this.sessions.revokeAll(userId, manager)
+      return !active && result.affected === 1 ? user : null
     })
+    if (suspended) {
+      this.events.emit(
+        ACCOUNT_EVENTS.suspended,
+        new AccountSuspendedEvent(suspended.id, suspended.role, actorUserId),
+      )
+    }
     const user = await this.dataSource.manager.findOneByOrFail(AppUser, { id: userId })
     return UserResponseDto.from(user)
   }

@@ -7,11 +7,19 @@ import {
   type OrderStatusChange,
 } from '../ordering/order-lifecycle.hooks.js'
 import { RELEASING_STATUSES } from '../ordering/order-state-machine.js'
+import type { OrderStatus } from '../ordering/entities/customer-order.entity.js'
+import { OrderPayment } from './entities/order-payment.entity.js'
 import { PaymentLedger } from './payment-ledger.service.js'
+import { isOrderPaid } from './payment-state.js'
+import { PaymentsErrors } from './payments.errors.js'
+
+/** Estados a los que no se llega sin el pago aprobado (D-15). */
+const REQUIRE_PAYMENT: readonly OrderStatus[] = ['CONFIRMED', 'PREPARING']
 
 /**
  * Pagos dentro de la transacción del pedido (`OrderLifecycleHooks`):
  * - checkout: `order_payment` FOOD y DELIVERY en PENDING y el cobro único de la compra.
+ * - CONFIRMED o PREPARING: solo con la comida y el domicilio aprobados (D-15, 409 si no).
  * - REJECTED o CANCELLED: reembolso pendiente si ya estaba pagado; si no, el cobro del pedido se
  *   anula (REJECTED).
  */
@@ -30,6 +38,15 @@ export class PaymentLifecycleHooks extends OrderLifecycleHooks {
       orders.map((order) => order.orderId),
     )
     return []
+  }
+
+  async beforeStatusChange(manager: EntityManager, change: OrderStatusChange): Promise<void> {
+    if (!REQUIRE_PAYMENT.includes(change.to)) return
+    const payments = await manager.find(OrderPayment, {
+      select: { id: true, status: true },
+      where: { orderId: change.orderId },
+    })
+    if (!isOrderPaid(payments)) throw PaymentsErrors.orderNotPaid()
   }
 
   statusChanged(manager: EntityManager, change: OrderStatusChange): Promise<DeferredEvent[]> {

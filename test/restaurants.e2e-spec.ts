@@ -11,6 +11,7 @@ const at = (local: string) => `${local}:00-05:00`
 
 const PUBLIC_KEYS = [
   'active',
+  'activeMealServices',
   'city',
   'description',
   'id',
@@ -166,6 +167,7 @@ describe('Territorio, restaurantes y horarios (e2e)', () => {
         maxScheduleDays: 7,
         // Sin reseñas todavía: el frontend muestra "Nuevo".
         rating: { foodRatingAvg: null, deliveryRatingAvg: null, reviewCount: 0 },
+        activeMealServices: ['BREAKFAST', 'LUNCH', 'DINNER'],
       })
     })
 

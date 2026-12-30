@@ -6,7 +6,8 @@ import { createTestApp, type TestApp } from './support/test-app.js'
 
 const R1 = demoId('r1')
 const R2 = demoId('r2')
-const JPEG = Buffer.alloc(512, 3)
+/** 512 bytes con la firma de un JPEG: el API revisa el contenido real, no solo el tipo. */
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(508, 3)])
 
 interface Upload {
   key: string
@@ -112,6 +113,64 @@ describe('Catálogo y perfil del restaurante (e2e, MinIO real)', () => {
       expect(services.indexOf('BREAKFAST')).toBe(0)
       expect(services.lastIndexOf('BREAKFAST')).toBeLessThan(services.indexOf('LUNCH'))
       expect(services.lastIndexOf('LUNCH')).toBeLessThan(services.indexOf('DINNER'))
+    })
+
+    it('solo trae los servicios que el restaurante tiene activos (D-29)', async () => {
+      await flow.sql(
+        `UPDATE restaurant_service SET active = false
+         WHERE restaurant_id = $1 AND meal_service = 'BREAKFAST'`,
+        [R1],
+      )
+      try {
+        const groups = (await http().get(`/v1/restaurants/${R1}/custom-menu-options`).expect(200))
+          .body as MenuGroup[]
+        expect(groups.length).toBeGreaterThan(0)
+        expect(groups.map((g) => g.group.mealService)).not.toContain('BREAKFAST')
+        expect(
+          (
+            await http()
+              .get(`/v1/restaurants/${R1}/custom-menu-options?mealService=BREAKFAST`)
+              .expect(200)
+          ).body,
+        ).toEqual([])
+        const restaurants = (await http().get('/v1/restaurants?limit=100').expect(200)).body as {
+          items: Array<{ id: string; activeMealServices: string[] }>
+        }
+        expect(restaurants.items.find((r) => r.id === R1)?.activeMealServices).toEqual([
+          'LUNCH',
+          'DINNER',
+        ])
+      } finally {
+        await flow.sql(
+          `UPDATE restaurant_service SET active = true
+           WHERE restaurant_id = $1 AND meal_service = 'BREAKFAST'`,
+          [R1],
+        )
+      }
+    })
+
+    it('rechaza una imagen cuyo contenido no es el del tipo declarado', async () => {
+      const response = await requestUpload('restaurant', {
+        target: 'RESTAURANT',
+        contentType: 'image/jpeg',
+        sizeBytes: 20,
+      }).expect(201)
+      const upload = response.body as Upload
+      const put = await fetch(upload.uploadUrl, {
+        method: 'PUT',
+        headers: upload.headers,
+        body: new Uint8Array(Buffer.from('no soy un JPEG real.')),
+      })
+      expect(put.status).toBe(200)
+      const update = await http()
+        .patch('/v1/restaurant/me')
+        .set(auth('restaurant'))
+        .send({ imageUrl: upload.key })
+        .expect(422)
+      expect(update.body).toMatchObject({
+        code: 'INVALID_IMAGE',
+        details: { reason: 'INVALID_CONTENT' },
+      })
     })
 
     it('restaurante inexistente, mal formado o suspendido: 404 RESTAURANT_NOT_FOUND', async () => {

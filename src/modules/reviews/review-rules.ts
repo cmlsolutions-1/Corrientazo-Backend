@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { ImageSignature } from '../../common/storage/image-signature.js'
 import type { StoredObject } from '../../common/storage/object-storage.js'
 import type { OrderStatus } from '../ordering/entities/customer-order.entity.js'
 import {
@@ -23,7 +24,7 @@ export function newPhotoKey(userId: string, contentType: PhotoContentType, id = 
 }
 
 export type PhotoProblemReason =
-  'NOT_OWNED' | 'NOT_UPLOADED' | 'INVALID_TYPE' | 'TOO_LARGE' | 'ALREADY_USED'
+  'NOT_OWNED' | 'NOT_UPLOADED' | 'INVALID_TYPE' | 'INVALID_CONTENT' | 'TOO_LARGE' | 'ALREADY_USED'
 
 export interface PhotoProblem {
   index: number
@@ -44,15 +45,23 @@ export type PhotoCheck =
   | { ok: true; contentType: PhotoContentType; sizeBytes: number }
   | { ok: false; reason: PhotoProblemReason }
 
-/** Lo que de verdad quedó en el almacenamiento debe coincidir con lo que se firmó. */
+/**
+ * Lo que de verdad quedó en el almacenamiento debe coincidir con lo que se firmó, y su contenido
+ * (firma de los primeros bytes, `detected`) debe ser una imagen del mismo tipo: un texto subido
+ * como image/png no pasa. `detected` undefined = todavía no se leyó el contenido.
+ */
 export function checkStoredPhoto(
   expected: PhotoContentType,
   stored: StoredObject | null,
+  detected?: ImageSignature | null,
 ): PhotoCheck {
   if (!stored) return { ok: false, reason: 'NOT_UPLOADED' }
   if (stored.contentType !== expected) return { ok: false, reason: 'INVALID_TYPE' }
   if (stored.sizeBytes <= 0 || stored.sizeBytes > MAX_PHOTO_BYTES) {
     return { ok: false, reason: 'TOO_LARGE' }
+  }
+  if (detected !== undefined && detected !== expected) {
+    return { ok: false, reason: 'INVALID_CONTENT' }
   }
   return { ok: true, contentType: expected, sizeBytes: stored.sizeBytes }
 }

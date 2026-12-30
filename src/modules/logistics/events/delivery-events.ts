@@ -3,6 +3,7 @@ export const DELIVERY_EVENTS = {
   courierAssigned: 'delivery.courier-assigned',
   courierUnassigned: 'delivery.courier-unassigned',
   failed: 'delivery.failed',
+  needsCourier: 'delivery.needs-courier',
 } as const
 
 export type AssignmentSource = 'AUTO' | 'ADMIN'
@@ -16,13 +17,24 @@ export class CourierAssignedEvent {
   ) {}
 }
 
-/** Se le retiró un pedido: el admin lo reasignó o retiró, o el pedido se rechazó o canceló (D-6). */
+/**
+ * Se le retiró un pedido: el admin lo reasignó o retiró, el pedido se rechazó o canceló (D-6), o
+ * el propio domiciliario rechazó la asignación (D-5; a él no se le avisa).
+ */
 export class CourierUnassignedEvent {
   constructor(
     readonly orderId: string,
     readonly courierId: string,
-    readonly reason: 'ORDER_RELEASED' | 'ADMIN',
+    readonly reason: 'ORDER_RELEASED' | 'ADMIN' | 'REJECTED',
   ) {}
+}
+
+/**
+ * D-5: un domiciliario rechazó la asignación y no quedó otro candidato: el pedido queda sin
+ * domiciliario hasta que el admin lo asigne (aviso a los superadmins).
+ */
+export class DeliveryNeedsCourierEvent {
+  constructor(readonly orderId: string) {}
 }
 
 /** Entrega no completada (NO_RECIBIDO): aviso al cliente, al restaurante y a superadmins. */

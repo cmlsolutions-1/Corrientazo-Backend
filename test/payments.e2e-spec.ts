@@ -10,7 +10,7 @@ import {
   signFakeEvent,
 } from '../src/modules/payments/gateway/fake.gateway.js'
 import { integritySignature } from '../src/modules/payments/gateway/wompi-signatures.js'
-import { PaymentExpiryTask } from '../src/modules/payments/payment-expiry.task.js'
+import { CheckoutExpiryTask } from '../src/modules/ordering/checkout/checkout-expiry.task.js'
 import { createTestApp, type TestApp } from './support/test-app.js'
 
 const P = (n: number) => demoId(`p${n}`)
@@ -117,14 +117,46 @@ describe('Pagos (e2e)', () => {
   const deliver = (signed: ReturnType<typeof signFakeEvent>, checksum = signed.checksum) =>
     http().post('/v1/webhooks/wompi').set('X-Event-Checksum', checksum).send(signed.body)
 
+  /** El último intento de cobro de la compra (D-16 admite varios). */
   const chargeOf = async (checkoutId: string) =>
     (
       await sql<Array<{ status: string; gateway_reference: string | null; status_detail: string }>>(
         `SELECT status, gateway_reference, status_detail FROM payment_transaction
-         WHERE checkout_id = $1 AND transaction_type = 'CHARGE'`,
+         WHERE checkout_id = $1 AND transaction_type = 'CHARGE'
+         ORDER BY created_at DESC, id DESC LIMIT 1`,
         [checkoutId],
       )
     )[0]
+  /** Envejece la compra (el plazo de pago corre desde que se creó). */
+  const age = (checkoutId: string, interval = '2 hours') =>
+    Promise.all([
+      sql(`UPDATE checkout SET created_at = now() - interval '${interval}' WHERE id = $1`, [
+        checkoutId,
+      ]),
+      sql(
+        `UPDATE payment_transaction SET created_at = now() - interval '${interval}'
+         WHERE checkout_id = $1`,
+        [checkoutId],
+      ),
+    ])
+  const stockOf = async (product: number) =>
+    Number(
+      (
+        await sql<Array<{ stock: number }>>('SELECT stock FROM product WHERE id = $1', [P(product)])
+      )[0].stock,
+    )
+  const orderStatuses = async (checkoutId: string) =>
+    (
+      await sql<Array<{ status: string }>>(
+        'SELECT status FROM customer_order WHERE checkout_id = $1 ORDER BY id',
+        [checkoutId],
+      )
+    ).map((row) => row.status)
+  const retry = (checkoutId: string, key: string = randomUUID()) =>
+    http()
+      .post(`/v1/checkouts/${checkoutId}/payment-attempts`)
+      .set(auth('camila'))
+      .set('Idempotency-Key', key)
   const paymentStatuses = async (checkoutId: string) =>
     (
       await sql<Array<{ status: string }>>(
@@ -161,6 +193,7 @@ describe('Pagos (e2e)', () => {
       camila: 'cliente@corrientazo.demo',
       laura: 'laura@corrientazo.demo',
       restaurant: 'restaurante@corrientazo.demo',
+      restaurant2: 'restaurante2@corrientazo.demo',
       courier: 'domiciliario@corrientazo.demo',
       admin: 'admin@corrientazo.demo',
     }
@@ -224,7 +257,17 @@ describe('Pagos (e2e)', () => {
         .get(`/v1/restaurant/me/orders/${orderId}`)
         .set(auth('restaurant'))
         .expect(200)
-      expect(JSON.stringify(restaurant.body)).not.toMatch(/payment|integrity|transactionId/i)
+      // D-15: el restaurante solo ve si el pedido está pagado, sin montos ni referencias.
+      expect((restaurant.body as { payment: unknown }).payment).toEqual({
+        status: 'AWAITING_PAYMENT',
+        label: 'Esperando pago',
+      })
+      expect((restaurant.body as { allowedTransitions: string[] }).allowedTransitions).toEqual([
+        'REJECTED',
+      ])
+      expect(JSON.stringify(restaurant.body)).not.toMatch(
+        /integrity|transactionId|gatewayReference/i,
+      )
       const courier = await http().get('/v1/courier/me/deliveries').set(auth('courier')).expect(200)
       expect(JSON.stringify(courier.body)).not.toMatch(/payment|integrity|transactionId/i)
     })
@@ -254,7 +297,11 @@ describe('Pagos (e2e)', () => {
         .get(`/v1/restaurant/me/orders/${r1Order.id}`)
         .set(auth('restaurant'))
         .expect(200)
-      expect(JSON.stringify(restaurantView.body)).not.toMatch(/payment|integrity|transactionId/i)
+      expect((restaurantView.body as { payment: unknown }).payment).toEqual({
+        status: 'PAID',
+        label: 'Pagado',
+      })
+      expect(JSON.stringify(restaurantView.body)).not.toMatch(/integrity|transactionId/i)
       const confirmed = await http()
         .post(`/v1/restaurant/me/orders/${r1Order.id}/transitions`)
         .set(auth('restaurant'))
@@ -504,43 +551,244 @@ describe('Pagos (e2e)', () => {
     })
   })
 
-  describe('expiración', () => {
-    it('expira solo el cobro (no los pedidos); un APPROVED tardío se acepta', async () => {
-      const checkout = await buy()
+  describe('expiración (D-12)', () => {
+    it('pasada la hora anula el cobro, cancela los pedidos y devuelve el inventario una vez', async () => {
+      const before = await stockOf(1)
+      const checkout = await buy([1, 5])
       const fresh = await buy()
-      await sql(
-        `UPDATE payment_transaction SET created_at = now() - interval '2 hours'
-         WHERE checkout_id = $1`,
-        [checkout.id],
-      )
-      const expired = await app.get(PaymentExpiryTask).expire()
+      expect(await stockOf(1)).toBe(before - 2)
+      await age(checkout.id)
+
+      const expired = await app.get(CheckoutExpiryTask).expire()
       expect(expired).toBeGreaterThanOrEqual(1)
       expect((await chargeOf(checkout.id)).status).toBe('VOIDED')
+      expect(await orderStatuses(checkout.id)).toEqual(['CANCELLED', 'CANCELLED'])
+      expect(await paymentStatuses(checkout.id)).toEqual(Array(4).fill('REJECTED'))
       expect((await chargeOf(fresh.id)).status).toBe('PENDING')
-      expect(await paymentStatuses(checkout.id)).toEqual(['PENDING', 'PENDING'])
-      const [order] = await sql<Array<{ status: string }>>(
-        'SELECT status FROM customer_order WHERE id = $1',
-        [checkout.orders[0].id],
-      )
-      expect(order.status).toBe('PENDING')
+      expect(await orderStatuses(fresh.id)).toEqual(['PENDING'])
+      expect(await stockOf(1)).toBe(before - 1)
 
+      const history = await http()
+        .get(`/v1/orders/${checkout.orders[0].id}`)
+        .set(auth('camila'))
+        .expect(200)
+      expect(JSON.stringify(history.body)).toContain('el pago no se aprobó a tiempo')
       const own = (await http().get(`/v1/checkouts/${checkout.id}`).set(auth('camila')))
         .body as CheckoutBody
       expect(own.payment).toMatchObject({ status: 'VOIDED', expired: true, session: null })
-      const page = (
-        await http()
-          .get('/v1/admin/checkouts/pending-collection?limit=100')
-          .set(auth('admin'))
-          .expect(200)
-      ).body as Page<AdminCharge>
-      expect(page.items.find((item) => item.checkoutId === checkout.id)?.expired).toBe(true)
+      expect((own.payment as unknown as { retryAllowed: boolean }).retryAllowed).toBe(false)
+      expect((await retry(checkout.id).expect(409)).body).toMatchObject({ code: 'PAYMENT_EXPIRED' })
 
-      // Segunda pasada: no hay nada más que expirar de esta compra.
-      await app.get(PaymentExpiryTask).expire()
+      // Segunda pasada: idempotente, el inventario no se devuelve dos veces.
+      await app.get(CheckoutExpiryTask).expire()
+      expect(await stockOf(1)).toBe(before - 1)
+
+      // D-13: el dinero que llega tarde no reactiva los pedidos; queda un reembolso pendiente.
       expect((await deliver(event(checkout, 'APPROVED')).expect(200)).body).toEqual({
         outcome: 'APPLIED',
       })
+      expect(await orderStatuses(checkout.id)).toEqual(['CANCELLED', 'CANCELLED'])
+      expect(
+        await count(
+          `SELECT count(*) AS n FROM payment_transaction
+           WHERE checkout_id = $1 AND transaction_type = 'REFUND' AND status = 'PENDING'`,
+          [checkout.id],
+        ),
+      ).toBe(2)
+    })
+
+    it('dos pasadas a la vez cancelan y devuelven el inventario una sola vez', async () => {
+      const before = await stockOf(1)
+      const checkout = await buy()
+      await age(checkout.id)
+      const task = app.get(CheckoutExpiryTask)
+      await Promise.all([task.expire(), task.expire(), task.expire()])
+      expect(await orderStatuses(checkout.id)).toEqual(['CANCELLED'])
+      expect(await stockOf(1)).toBe(before)
+      expect(
+        await count(
+          `SELECT count(*) AS n FROM order_event
+           WHERE order_id = $1 AND event_type = 'STATUS_CHANGED' AND to_status = 'CANCELLED'`,
+          [checkout.orders[0].id],
+        ),
+      ).toBe(1)
+    })
+
+    it('una compra pagada no se cancela aunque pase la hora', async () => {
+      const checkout = await buy()
+      await deliver(event(checkout, 'APPROVED')).expect(200)
+      await age(checkout.id)
+      await app.get(CheckoutExpiryTask).expire()
+      expect(await orderStatuses(checkout.id)).toEqual(['PENDING'])
+      expect((await chargeOf(checkout.id)).status).toBe('APPROVED')
+    })
+  })
+
+  describe('reintento de pago (D-16)', () => {
+    it('tras un rechazo, el cliente reintenta con una referencia nueva dentro de la hora', async () => {
+      const checkout = await buy([1, 5])
+      await deliver(event(checkout, 'DECLINED')).expect(200)
+      // Un rechazo no cancela los pedidos: se puede reintentar.
+      expect(await orderStatuses(checkout.id)).toEqual(['PENDING', 'PENDING'])
+      const own = (await http().get(`/v1/checkouts/${checkout.id}`).set(auth('camila')))
+        .body as CheckoutBody & { payment: { retryAllowed: boolean; attempts: number } }
+      expect(own.payment).toMatchObject({ status: 'DECLINED', retryAllowed: true, attempts: 1 })
+
+      const key = randomUUID()
+      const first = await retry(checkout.id, key).expect(201)
+      const attempt = first.body as CheckoutBody['payment'] & { attempts: number }
+      expect(attempt).toMatchObject({ status: 'PENDING', attempts: 2, amount: checkout.total })
+      expect(attempt.transactionId).not.toBe(checkout.payment!.transactionId)
+      expect(attempt.session).toMatchObject({ reference: attempt.transactionId })
+
+      // Misma Idempotency-Key: el mismo intento, sin un cobro nuevo.
+      const replay = await retry(checkout.id, key).expect(200)
+      expect((replay.body as { transactionId: string }).transactionId).toBe(attempt.transactionId)
+      // Con el intento abierto no se abre otro.
+      expect((await retry(checkout.id).expect(409)).body).toMatchObject({
+        code: 'PAYMENT_STILL_PENDING',
+      })
+      expect(
+        await count(
+          `SELECT count(*) AS n FROM payment_transaction
+           WHERE checkout_id = $1 AND transaction_type = 'CHARGE'`,
+          [checkout.id],
+        ),
+      ).toBe(2)
+    })
+
+    it('el intento nuevo aprobado paga los pedidos; un segundo cobro aprobado se reembolsa', async () => {
+      const checkout = await buy()
+      await deliver(event(checkout, 'DECLINED')).expect(200)
+      const attempt = (await retry(checkout.id).expect(201)).body as NonNullable<
+        CheckoutBody['payment']
+      >
+      const second = { ...checkout, payment: attempt }
+      await deliver(event(second, 'APPROVED')).expect(200)
       expect(await paymentStatuses(checkout.id)).toEqual(['APPROVED', 'APPROVED'])
+      expect((await retry(checkout.id).expect(409)).body).toMatchObject({
+        code: 'PAYMENT_ALREADY_APPROVED',
+      })
+
+      // El primer intento (rechazado) llega aprobado después: es un cobro doble → reembolso.
+      await deliver(
+        event(checkout, 'APPROVED', { reference: checkout.payment!.transactionId }),
+      ).expect(200)
+      const refunds = await sql<Array<{ order_id: string | null; amount: string }>>(
+        `SELECT order_id, amount FROM payment_transaction
+         WHERE checkout_id = $1 AND transaction_type = 'REFUND'`,
+        [checkout.id],
+      )
+      expect(refunds).toEqual([{ order_id: null, amount: checkout.total }])
+      const admin = (await http().get('/v1/admin/refunds?limit=100').set(auth('admin')).expect(200))
+        .body as Page<AdminRefund & { reason: string }>
+      expect(admin.items.find((item) => item.order === null)).toMatchObject({
+        reason: 'DUPLICATE_CHARGE',
+        amount: checkout.total,
+      })
+    })
+
+    it('reintentos simultáneos abren un solo intento', async () => {
+      const checkout = await buy()
+      await deliver(event(checkout, 'DECLINED')).expect(200)
+      const responses = await Promise.all([
+        retry(checkout.id),
+        retry(checkout.id),
+        retry(checkout.id),
+      ])
+      expect(responses.map((r) => r.status).sort()).toEqual([201, 409, 409])
+      expect(
+        await count(
+          `SELECT count(*) AS n FROM payment_transaction
+           WHERE checkout_id = $1 AND transaction_type = 'CHARGE'`,
+          [checkout.id],
+        ),
+      ).toBe(2)
+    })
+
+    it('sin Idempotency-Key 400; compra ajena 404; con un pedido cerrado 409', async () => {
+      const checkout = await buy([1, 5])
+      await deliver(event(checkout, 'DECLINED')).expect(200)
+      await http()
+        .post(`/v1/checkouts/${checkout.id}/payment-attempts`)
+        .set(auth('camila'))
+        .expect(400)
+      await http()
+        .post(`/v1/checkouts/${checkout.id}/payment-attempts`)
+        .set(auth('admin'))
+        .set('Idempotency-Key', randomUUID())
+        .expect(403)
+      await http()
+        .post(`/v1/checkouts/${randomUUID()}/payment-attempts`)
+        .set(auth('camila'))
+        .set('Idempotency-Key', randomUUID())
+        .expect(404)
+      const r2 = checkout.orders.find((order) => order.restaurant.id === demoId('r2'))!
+      await http()
+        .post(`/v1/restaurant/me/orders/${r2.id}/transitions`)
+        .set(auth('restaurant2'))
+        .send({ to: 'REJECTED' })
+        .expect(200)
+      expect((await retry(checkout.id).expect(409)).body).toMatchObject({
+        code: 'PAYMENT_RETRY_ORDERS_CLOSED',
+      })
+    })
+  })
+
+  describe('pago obligatorio para preparar (D-15)', () => {
+    it('el restaurante no puede confirmar un pedido sin pago aprobado (409 ORDER_PAYMENT_PENDING)', async () => {
+      const checkout = await buy()
+      const orderId = checkout.orders[0].id
+      const response = await http()
+        .post(`/v1/restaurant/me/orders/${orderId}/transitions`)
+        .set(auth('restaurant'))
+        .send({ to: 'CONFIRMED' })
+      expect([response.status, (response.body as ErrorBody).code]).toEqual([
+        409,
+        'ORDER_PAYMENT_PENDING',
+      ])
+      // Rechazar sí se puede sin pago.
+      const list = await http().get('/v1/restaurant/me/orders?limit=100').set(auth('restaurant'))
+      const summary = (list.body as Page<{ id: string; payment: { label: string } }>).items.find(
+        (item) => item.id === orderId,
+      )
+      expect(summary?.payment.label).toBe('Esperando pago')
+      expect(await orderStatuses(checkout.id)).toEqual(['PENDING'])
+      await deliver(event(checkout, 'APPROVED')).expect(200)
+      await http()
+        .post(`/v1/restaurant/me/orders/${orderId}/transitions`)
+        .set(auth('restaurant'))
+        .send({ to: 'CONFIRMED' })
+        .expect(200)
+    })
+
+    it('solo se admite la pasarela: un medio en efectivo activo se rechaza con 422', async () => {
+      await sql(
+        `INSERT INTO platform_payment_method (code, label, channel, sort_order)
+         VALUES ('EFECTIVO', 'Efectivo', 'CASH', 9) ON CONFLICT (code) DO UPDATE SET active = true`,
+      )
+      await http()
+        .post('/v1/cart/items')
+        .set(auth('camila'))
+        .send({ type: 'PRODUCT', productId: P(1) })
+        .expect(201)
+      const response = await http()
+        .post('/v1/checkouts')
+        .set(auth('camila'))
+        .set('Idempotency-Key', randomUUID())
+        .send({
+          addressId: demoId('a1'),
+          mode: 'SCHEDULED',
+          requestedFor: lunch,
+          paymentMethodCode: 'EFECTIVO',
+        })
+      expect([response.status, (response.body as ErrorBody).code]).toEqual([
+        422,
+        'PAYMENT_METHOD_UNAVAILABLE',
+      ])
+      await sql(`UPDATE platform_payment_method SET active = false WHERE code = 'EFECTIVO'`)
+      // Deja el carrito como estaba: la línea se compra en la siguiente prueba que lo use.
+      await buy([])
     })
   })
 })

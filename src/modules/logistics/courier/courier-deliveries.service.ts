@@ -26,6 +26,8 @@ import { Delivery, FAILURE_REASON_LABEL, type FailureReason } from '../entities/
 import { DELIVERY_EVENTS, DeliveryFailedEvent } from '../events/delivery-events.js'
 import { LogisticsErrors } from '../logistics.errors.js'
 import { matchesQr, newQrToken, type QrStage } from '../qr/order-qr.js'
+import { CourierAssignmentService } from '../admin/courier-assignment.service.js'
+import { DeliveryAssignmentRejection } from '../entities/assignment-rejection.entity.js'
 import { CourierProfileService } from './courier-profile.service.js'
 import { COURIER_DELIVERY_RELATIONS, toCourierDeliveryDto } from './courier.mapper.js'
 
@@ -53,6 +55,7 @@ export class CourierDeliveriesService {
     @InjectRepository(AppUser) private readonly users: Repository<AppUser>,
     private readonly profiles: CourierProfileService,
     private readonly events: EventEmitter2,
+    private readonly assignments: CourierAssignmentService,
   ) {}
 
   async list(userId: string, query: CourierDeliveriesQueryDto): Promise<Page<CourierDeliveryDto>> {
@@ -90,7 +93,7 @@ export class CourierDeliveriesService {
     return this.load(courier, orderId)
   }
 
-  /** ASSIGNED → ACCEPTED (el domiciliario no puede rechazarla: D-5 provisional). */
+  /** ASSIGNED → ACCEPTED. Después de aceptar ya no se rechaza: se reporta una novedad (D-5). */
   async accept(userId: string, orderId: string): Promise<CourierDeliveryDto> {
     const courier = await this.profiles.courierOf(userId)
     await this.dataSource.transaction(async (manager) => {
@@ -110,6 +113,34 @@ export class CourierDeliveriesService {
       })
     })
     return this.load(courier, orderId)
+  }
+
+  /**
+   * D-5: rechaza una asignación que todavía no aceptó, con motivo. Queda la constancia (quién,
+   * cuándo y por qué) y el evento ASSIGNMENT_REJECTED, y el pedido pasa al siguiente domiciliario
+   * disponible (sin los que ya lo rechazaron) o, si no queda ninguno, al admin. Todo en una
+   * transacción con la entrega bloqueada: un rechazo y una aceptación simultáneos no se cruzan.
+   * Después, el pedido ya no es suyo (404).
+   */
+  async reject(userId: string, orderId: string, reason: string): Promise<void> {
+    const courier = await this.profiles.courierOf(userId)
+    const deferred = await this.dataSource.transaction(async (manager) => {
+      const { delivery, order } = await this.lockOwn(manager, courier, orderId)
+      if (TERMINAL.includes(order.status) || order.status === 'ON_THE_WAY') {
+        throw LogisticsErrors.deliveryClosed()
+      }
+      if (delivery.assignmentStatus !== 'ASSIGNED') throw LogisticsErrors.rejectNotAllowed()
+      await manager.insert(DeliveryAssignmentRejection, { orderId, courierId: courier.id, reason })
+      await manager.insert(OrderEvent, {
+        orderId,
+        eventType: 'ASSIGNMENT_REJECTED',
+        actorUserId: userId,
+        description: `Asignación rechazada por el domiciliario: ${reason}`,
+        metadata: { courierId: courier.id },
+      })
+      return this.assignments.reassignAfterRejection(manager, order, courier.id, userId)
+    })
+    for (const event of deferred) this.events.emit(event.name, event.payload)
   }
 
   /** Abrió la ruta en Google Maps o Waze: solo queda en el historial. */

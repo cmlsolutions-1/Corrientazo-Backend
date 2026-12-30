@@ -111,8 +111,16 @@ describe('Checkout y pedidos (e2e)', () => {
   const orderOf = async (who: string, product: number, quantity = 1) => {
     await addItem(who, { type: 'PRODUCT', productId: P(product), quantity })
     const response = await checkout(who).expect(201)
-    return (response.body as CheckoutBody).orders[0]
+    const body = response.body as CheckoutBody & { id: string }
+    return { ...body.orders[0], checkoutId: body.id }
   }
+  /** D-15: el restaurante solo confirma pedidos pagados; aquí el admin corrobora el recaudo. */
+  const pay = (order: { checkoutId: string }) =>
+    http()
+      .post(`/v1/admin/checkouts/${order.checkoutId}/collection`)
+      .set(auth('admin'))
+      .send({ reference: `RECAUDO-${randomUUID()}` })
+      .expect(200)
 
   async function login(email: string): Promise<string> {
     const response = await http()
@@ -473,6 +481,7 @@ describe('Checkout y pedidos (e2e)', () => {
 
     it('no se cancela después de que el restaurante lo confirma', async () => {
       const order = await orderOf('laura', 1)
+      await pay(order)
       await transition('restaurant', order.id, 'CONFIRMED').expect(200)
       const late = await http().post(`/v1/orders/${order.id}/cancel`).set(auth('laura')).expect(409)
       expect((late.body as ErrorBody).message).toBe(
@@ -492,6 +501,7 @@ describe('Checkout y pedidos (e2e)', () => {
       const numbers = queue.items.map((item) => Number(item.orderNumber.slice(4)))
       expect(numbers).toEqual([...numbers].sort((a, b) => a - b))
       expect(queue.items.find((item) => item.id === order.id)!.customer.name).toBe('Juan Camilo')
+      await pay(order)
 
       for (const to of ['CONFIRMED', 'PREPARING', 'READY']) {
         const response = await transition('restaurant', order.id, to).expect(200)

@@ -266,6 +266,14 @@ export class AdminOrderDeliveryDto {
   @ApiProperty({ example: '3600' }) courierNet: string
 }
 
+/** D-5: un rechazo de asignación (constancia para el superadmin). */
+export class AssignmentRejectionDto {
+  @ApiProperty({ format: 'uuid' }) id: string
+  @ApiProperty({ type: NamedRefDto, description: 'Domiciliario que rechazó' }) courier: NamedRefDto
+  @ApiProperty({ example: 'Estoy lejos del restaurante.' }) reason: string
+  @ApiProperty({ format: 'date-time' }) rejectedAt: string
+}
+
 // ---- Entregas no completadas (D-4) ----
 
 export const FAILURE_STATUSES = ['OPEN', 'RESOLVED'] as const

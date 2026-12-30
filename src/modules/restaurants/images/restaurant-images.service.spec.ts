@@ -12,6 +12,9 @@ function setup() {
     presignUpload: vi.fn(),
     presignDownload: vi.fn((key: string) => Promise.resolve(`https://s3.local/${key}?firma`)),
     stat: vi.fn(),
+    readPrefix: vi
+      .fn()
+      .mockResolvedValue(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10])),
   }
   const config = { get: () => 12 * 60 * 60 * 1000 } as unknown as ConfigService<Env, true>
   const service = new RestaurantImagesService(storage, config)
@@ -79,6 +82,22 @@ describe('RestaurantImagesService', () => {
     })
     storage.stat.mockResolvedValueOnce({ contentType: 'image/png', sizeBytes: 1200 })
     await service.assertUsable(R1, key)
+  })
+
+  it('assertUsable revisa el contenido real: un texto declarado como PNG es INVALID_CONTENT', async () => {
+    const { service, storage } = setup()
+    const key = newImageKey(R1, 'PRODUCT', 'image/png')
+    storage.stat.mockResolvedValue({ contentType: 'image/png', sizeBytes: 1200 })
+    storage.readPrefix.mockResolvedValueOnce(new TextEncoder().encode('hola mundo'))
+    expect((await codeOf(service.assertUsable(R1, key))).body).toMatchObject({
+      code: 'INVALID_IMAGE',
+      details: { reason: 'INVALID_CONTENT' },
+    })
+    // Un JPEG real con extensión .png tampoco pasa.
+    storage.readPrefix.mockResolvedValueOnce(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0]))
+    expect((await codeOf(service.assertUsable(R1, key))).body).toMatchObject({
+      details: { reason: 'INVALID_CONTENT' },
+    })
   })
 
   it('traduce la caída del almacenamiento a 503 STORAGE_UNAVAILABLE', async () => {

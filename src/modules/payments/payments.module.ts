@@ -11,7 +11,6 @@ import { PaymentEventsLogListener } from './events/payment-events.listener.js'
 import { FakePaymentGateway } from './gateway/fake.gateway.js'
 import { PaymentGateway } from './gateway/payment-gateway.js'
 import { WompiPaymentGateway } from './gateway/wompi.gateway.js'
-import { PaymentExpiryTask } from './payment-expiry.task.js'
 import { PaymentLedger } from './payment-ledger.service.js'
 import { PaymentLifecycleHooks } from './payment-lifecycle.hooks.js'
 import { PaymentSimulatorController } from './payment-simulator.controller.js'
@@ -44,7 +43,8 @@ function createGateway(config: ConfigService<Env, true>): PaymentGateway {
 
 /**
  * Pagos (Fase 7): estado de cobro por pedido, cobro único por compra con Wompi, webhook,
- * recaudo manual, reembolsos y expiración. Se engancha al pedido con `PaymentLifecycleHooks`.
+ * recaudo manual, reembolsos y reintentos. La expiración de la compra (D-12) vive en el módulo
+ * de pedidos (`CheckoutExpiryTask`), porque cancela pedidos. Se engancha al pedido con `PaymentLifecycleHooks`.
  */
 @Module({
   imports: [TypeOrmModule.forFeature([OrderPayment, PaymentTransaction])],
@@ -57,7 +57,6 @@ function createGateway(config: ConfigService<Env, true>): PaymentGateway {
     PaymentWebhookService,
     PaymentAdminService,
     PaymentSimulatorService,
-    PaymentExpiryTask,
     PaymentEventsLogListener,
   ],
   exports: [PaymentLifecycleHooks, CheckoutPaymentsService],

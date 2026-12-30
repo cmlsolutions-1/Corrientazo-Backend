@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { ImageSignature } from '../../../common/storage/image-signature.js'
 import type { StoredObject } from '../../../common/storage/object-storage.js'
 
 /** Qué imagen se sube: la del restaurante, la de un producto o la de una promoción. */
@@ -33,16 +34,19 @@ export function newImageKey(
   return `restaurants/${restaurantId}/${target.toLowerCase()}/${id}.${EXTENSION[contentType]}`
 }
 
-export type ImageProblem = 'NOT_OWNED' | 'NOT_UPLOADED' | 'INVALID_TYPE' | 'TOO_LARGE'
+export type ImageProblem =
+  'NOT_OWNED' | 'NOT_UPLOADED' | 'INVALID_TYPE' | 'INVALID_CONTENT' | 'TOO_LARGE'
 
 /**
  * Problema de una clave subida, o `null` si se puede usar: debe ser del prefijo del restaurante y
- * el objeto guardado debe tener el tipo de su extensión y un tamaño permitido.
+ * el objeto guardado debe tener el tipo de su extensión, un tamaño permitido y un contenido real
+ * de ese tipo (`detected`, la firma de sus primeros bytes; undefined = aún no se leyó).
  */
 export function imageKeyProblem(
   key: string,
   restaurantId: string,
   stored: StoredObject | null | undefined,
+  detected?: ImageSignature | null,
 ): ImageProblem | null {
   const match = IMAGE_KEY_PATTERN.exec(key)
   if (!match || match[1] !== restaurantId.toLowerCase()) return 'NOT_OWNED'
@@ -51,5 +55,6 @@ export function imageKeyProblem(
   const expected = IMAGE_CONTENT_TYPES.find((type) => EXTENSION[type] === match[3])
   if (stored.contentType !== expected) return 'INVALID_TYPE'
   if (stored.sizeBytes <= 0 || stored.sizeBytes > MAX_IMAGE_BYTES) return 'TOO_LARGE'
+  if (detected !== undefined && detected !== expected) return 'INVALID_CONTENT'
   return null
 }

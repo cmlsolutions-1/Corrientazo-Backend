@@ -16,6 +16,7 @@ import {
 import { ImageUrlField, trim } from '../../catalog/dto/common.dto.js'
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import { CityDto } from '../../territory/dto/city.dto.js'
+import { MEAL_SERVICES, type MealService } from '../entities/restaurant-meal-service.entity.js'
 import type { Restaurant } from '../entities/restaurant.entity.js'
 import { RatingSummaryDto } from './rating.dto.js'
 
@@ -40,10 +41,20 @@ export class PublicRestaurantDto {
   @ApiProperty({ description: 'Días máximos para programar' }) maxScheduleDays: number
   @ApiProperty({ type: RatingSummaryDto, description: 'De las reseñas visibles' })
   rating: RatingSummaryDto
+  @ApiProperty({
+    enum: MEAL_SERVICES,
+    isArray: true,
+    example: ['LUNCH'],
+    description:
+      'Servicios que el restaurante tiene activos, en orden (desayuno, almuerzo, cena). El menú ' +
+      'al gusto público solo trae opciones de estos (D-29); los horarios los evalúa la cotización',
+  })
+  activeMealServices: MealService[]
 
   static from(
     restaurant: Restaurant & { city: NonNullable<Restaurant['city']> },
     rating: RatingSummaryDto,
+    activeMealServices: MealService[],
   ): PublicRestaurantDto {
     return {
       id: restaurant.id,
@@ -57,6 +68,7 @@ export class PublicRestaurantDto {
       minNoticeMinutes: restaurant.minNoticeMinutes,
       maxScheduleDays: restaurant.maxScheduleDays,
       rating,
+      activeMealServices,
     }
   }
 }
@@ -75,9 +87,10 @@ export class RestaurantProfileDto extends PublicRestaurantDto {
   static override from(
     restaurant: Restaurant & { city: NonNullable<Restaurant['city']> },
     rating: RatingSummaryDto,
+    activeMealServices: MealService[],
   ): RestaurantProfileDto {
     return {
-      ...PublicRestaurantDto.from(restaurant, rating),
+      ...PublicRestaurantDto.from(restaurant, rating, activeMealServices),
       operationalAddress: restaurant.operationalAddress,
       latitude: restaurant.latitude,
       longitude: restaurant.longitude,

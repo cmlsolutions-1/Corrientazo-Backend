@@ -16,6 +16,14 @@ describe('NotificationMessages', () => {
     )
   })
 
+  it('suspensión: lista hasta 15 pedidos y cuenta el resto (D-20)', () => {
+    const numbers = Array.from({ length: 17 }, (_, i) => `COR-${i + 1}`)
+    const text = M.suspendedWithOrders('el restaurante X', numbers)
+    expect(text).toContain('COR-15 y 2 más.')
+    expect(text).not.toContain('COR-16')
+    expect(text.length).toBeLessThan(500)
+  })
+
   it('los avisos de pagos y liquidaciones no llevan montos ni referencias', () => {
     for (const text of [
       M.paymentApproved('COR-1'),
@@ -40,6 +48,10 @@ describe('statusChangeRecipients', () => {
 
   it('si el admin cancela, se avisa a los dos', () => {
     expect(statusChangeRecipients('CANCELLED', 'SUPERADMIN')).toEqual(['CUSTOMER', 'RESTAURANT'])
+  })
+
+  it('la cancelación del sistema (pago vencido) solo al cliente (D-12)', () => {
+    expect(statusChangeRecipients('CANCELLED', 'SYSTEM')).toEqual(['CUSTOMER'])
   })
 
   it('NOT_RECEIVED lo avisa delivery.failed (sin duplicar)', () => {

@@ -20,7 +20,8 @@ interface DemoOrder {
  *   con las finanzas consolidadas y la entrega corroborada: listo para liquidar, como
  *   `demoPayableOrder` (sin pagos a proveedores autorizados todavía);
  * - en preparación, pagado por webhook y asignado a Juan David;
- * - pendiente de pago (la tarea de expiración lo marcará VOIDED pasado PAYMENT_PENDING_TTL).
+ * - pendiente de pago: el restaurante lo ve como "Esperando pago" y no puede confirmarlo (D-15);
+ *   pasado PAYMENT_PENDING_TTL la tarea de expiración anula el cobro y cancela el pedido (D-12).
  */
 const DEMO_ORDERS: DemoOrder[] = [
   { key: 'o-delivered', state: 'DELIVERED', hoursAgo: 26 },
@@ -143,13 +144,16 @@ async function insertNotifications(
   const owner = demoId('u-rest1')
   const courier = demoId('u-courier1')
   const notifications: Array<[string, string, boolean]> = [
-    [
-      owner,
-      `Nuevo pedido ${number}; domiciliario asignado: Juan David.`,
-      order.state !== 'PENDING',
-    ],
     [courier, `Te asignamos automáticamente el pedido ${number}.`, order.state === 'DELIVERED'],
   ]
+  // D-15: el restaurante recibe el aviso de pedido nuevo cuando el pago queda aprobado.
+  if (order.state !== 'PENDING') {
+    notifications.unshift([
+      owner,
+      `Nuevo pedido ${number}; domiciliario asignado: Juan David.`,
+      true,
+    ])
+  }
   if (order.state === 'DELIVERED') {
     notifications.push([customerId, `${number} fue entregado. Ya puedes reseñarlo.`, true])
   }

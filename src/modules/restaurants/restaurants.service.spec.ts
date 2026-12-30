@@ -50,6 +50,7 @@ function setup(found: Restaurant | null = restaurant) {
   const services = {
     findAll: vi.fn().mockResolvedValue([]),
     replace: vi.fn().mockResolvedValue(undefined),
+    activeFor: vi.fn((ids: string[]) => Promise.resolve(new Map(ids.map((id) => [id, ['LUNCH']])))),
   } as unknown as RestaurantServicesRepository
   const ratings = {
     forRestaurant: vi.fn().mockResolvedValue(NO_RATING),

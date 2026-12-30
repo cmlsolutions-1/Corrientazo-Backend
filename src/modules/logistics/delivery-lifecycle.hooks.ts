@@ -99,7 +99,9 @@ export class DeliveryLifecycleHooks extends OrderLifecycleHooks {
       description:
         change.to === 'REJECTED'
           ? 'Domiciliario liberado: el restaurante rechazó el pedido'
-          : 'Domiciliario liberado: el cliente canceló el pedido',
+          : change.reason === 'PAYMENT_EXPIRED'
+            ? 'Domiciliario liberado: el pago no se aprobó a tiempo'
+            : 'Domiciliario liberado: el cliente canceló el pedido',
       metadata: { courierId: delivery.courierId, reason: 'ORDER_RELEASED' },
     })
     return [

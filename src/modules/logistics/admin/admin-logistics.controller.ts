@@ -33,6 +33,7 @@ import {
   AdminCouriersQueryDto,
   AdminOrderDeliveryDto,
   AssignCourierDto,
+  AssignmentRejectionDto,
   CourierCompanyDto,
   CourierCompanyPageDto,
   CreateCourierCompanyDto,
@@ -168,6 +169,17 @@ export class AdminLogisticsController {
     @Body() dto: AssignCourierDto,
   ): Promise<AdminOrderDeliveryDto> {
     return this.assignments.assign(id, dto.courierId, user.id)
+  }
+
+  @Get('orders/:id/assignment-rejections')
+  @ApiOperation({
+    summary: 'Rechazos de asignación de un pedido (D-5)',
+    description: 'Quién rechazó, cuándo y por qué, del más antiguo al más reciente.',
+  })
+  @ApiOkResponse({ type: AssignmentRejectionDto, isArray: true })
+  @ApiNotFoundResponse({ description: 'ORDER_NOT_FOUND' })
+  assignmentRejections(@Param('id', orderIdPipe) id: string): Promise<AssignmentRejectionDto[]> {
+    return this.assignments.rejections(id)
   }
 
   // ---- Entregas no completadas (D-4) ----

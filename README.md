@@ -342,18 +342,24 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
 
 **Estados** (`allowedTransition` del frontend):
 
-| De           | A                          | Quién                   |
-| ------------ | -------------------------- | ----------------------- |
-| `PENDING`    | `CONFIRMED` o `REJECTED`   | restaurante             |
-| `CONFIRMED`  | `PREPARING`                | restaurante             |
-| `PREPARING`  | `READY`                    | restaurante             |
-| `READY`      | `ON_THE_WAY`               | domiciliario, con el QR |
-| `ON_THE_WAY` | `DELIVERED`/`NOT_RECEIVED` | domiciliario            |
-| `PENDING`    | `CANCELLED`                | cliente                 |
+| De           | A                          | Quién                                     |
+| ------------ | -------------------------- | ----------------------------------------- |
+| `PENDING`    | `CONFIRMED` o `REJECTED`   | restaurante (CONFIRMED solo pagado, D-15) |
+| `CONFIRMED`  | `PREPARING`                | restaurante                               |
+| `PREPARING`  | `READY`                    | restaurante                               |
+| `READY`      | `ON_THE_WAY`               | domiciliario, con el QR                   |
+| `ON_THE_WAY` | `DELIVERED`/`NOT_RECEIVED` | domiciliario                              |
+| `PENDING`    | `CANCELLED`                | cliente                                   |
 
 - Bloqueo optimista con `version`: de dos peticiones simultáneas, una cambia el pedido y la otra
   recibe 409 `ORDER_CONCURRENT_UPDATE`. Una transición no permitida es 409
   `ORDER_INVALID_TRANSITION`. Cada transición registra un `STATUS_CHANGED`.
+- **Pago antes de preparar (D-15):** sin los dos conceptos del pago APPROVED, `CONFIRMED` y
+  `PREPARING` son 409 `ORDER_PAYMENT_PENDING` (la API lo valida, no solo el botón). El restaurante
+  ve `payment: { status, label }` (`AWAITING_PAYMENT` "Esperando pago", `PAID` "Pagado",
+  `NOT_PAID`, `REFUNDED`) y `allowedTransitions` sin `CONFIRMED` mientras no esté pagado.
+- **Compra sin pagar a la hora (D-12):** `CheckoutExpiryTask` (cada minuto) anula el cobro, cancela
+  los pedidos PENDING (actor del sistema) y devuelve el inventario una vez.
 - Al **rechazar o cancelar** (D-6): el inventario vuelve **una sola vez** (`stock_released_at`) y
   se libera al domiciliario (`COURIER_UNASSIGNED`, dentro de la transacción) y después del commit
   se emite `delivery.courier-unassigned` para avisarle.
@@ -365,22 +371,24 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
 
 ## Logística
 
-| Endpoint                                                     | Rol        | Qué hace                                                        |
-| ------------------------------------------------------------ | ---------- | --------------------------------------------------------------- |
-| `GET /v1/courier/me`, `PATCH /v1/courier/me/availability`    | COURIER    | Perfil y conectarse/desconectarse (no con una novedad abierta)  |
-| `PUT`/`DELETE /v1/courier/me/location`                       | COURIER    | Compartir la última posición (solo con un pedido en camino)     |
-| `GET /v1/courier/me/deliveries?scope=active\|history`        | COURIER    | Ruta (FIFO) o historial, **sin** tokens QR                      |
-| `POST /v1/courier/me/deliveries/:orderId/accept`             | COURIER    | Aceptar la asignación (no se puede rechazar: D-5 provisional)   |
-| `POST …/:orderId/navigation` (`{ provider }`)                | COURIER    | Deja `NAVIGATION_STARTED` en el historial                       |
-| `POST …/:orderId/pickup` (`{ qr }`)                          | COURIER    | QR del restaurante: `READY → ON_THE_WAY`, nace el QR de entrega |
-| `POST …/:orderId/complete` (`{ qr }`)                        | COURIER    | QR del cliente: `DELIVERED` y `finances_posted_at`              |
-| `POST …/:orderId/fail` (`{ reason }`)                        | COURIER    | `NOT_RECEIVED`, pendiente de revisión (D-4 provisional)         |
-| `POST /v1/courier/me/incidents`, `…/:id/resolve`, `GET …`    | COURIER    | Novedades: reportar (desconecta), resolver e historial          |
-| `GET /v1/orders/:id/courier-location`                        | CUSTOMER   | Posición del domiciliario de mi pedido en camino (≤ 15 min)     |
-| `PUT /v1/admin/orders/:id/courier` (`{ courierId \| null }`) | SUPERADMIN | Asignar, retirar o reasignar (D-8 provisional)                  |
-| `GET/POST/PATCH /v1/admin/courier-companies`                 | SUPERADMIN | Empresas de domiciliarios                                       |
-| `GET/POST/PATCH /v1/admin/couriers`                          | SUPERADMIN | Domiciliarios (alta con invitación, sin contraseña)             |
-| `GET /v1/admin/delivery-failures`, `POST …/:orderId/resolve` | SUPERADMIN | Casos NO_RECIBIDO pendientes y marcarlos revisados              |
+| Endpoint                                                        | Rol        | Qué hace                                                        |
+| --------------------------------------------------------------- | ---------- | --------------------------------------------------------------- |
+| `GET /v1/courier/me`, `PATCH /v1/courier/me/availability`       | COURIER    | Perfil y conectarse/desconectarse (no con una novedad abierta)  |
+| `PUT`/`DELETE /v1/courier/me/location`                          | COURIER    | Compartir la última posición (solo con un pedido en camino)     |
+| `GET /v1/courier/me/deliveries?scope=active\|history`           | COURIER    | Ruta (FIFO) o historial, **sin** tokens QR                      |
+| `POST /v1/courier/me/deliveries/:orderId/accept`                | COURIER    | Aceptar la asignación                                           |
+| `POST /v1/courier/me/deliveries/:orderId/reject` (`{ reason }`) | COURIER    | Rechazarla antes de aceptar: se reasigna sola (D-5)             |
+| `GET /v1/admin/orders/:id/assignment-rejections`                | SUPERADMIN | Quién rechazó el pedido, cuándo y por qué                       |
+| `POST …/:orderId/navigation` (`{ provider }`)                   | COURIER    | Deja `NAVIGATION_STARTED` en el historial                       |
+| `POST …/:orderId/pickup` (`{ qr }`)                             | COURIER    | QR del restaurante: `READY → ON_THE_WAY`, nace el QR de entrega |
+| `POST …/:orderId/complete` (`{ qr }`)                           | COURIER    | QR del cliente: `DELIVERED` y `finances_posted_at`              |
+| `POST …/:orderId/fail` (`{ reason }`)                           | COURIER    | `NOT_RECEIVED`, pendiente de revisión (D-4 provisional)         |
+| `POST /v1/courier/me/incidents`, `…/:id/resolve`, `GET …`       | COURIER    | Novedades: reportar (desconecta), resolver e historial          |
+| `GET /v1/orders/:id/courier-location`                           | CUSTOMER   | Posición del domiciliario de mi pedido en camino (≤ 15 min)     |
+| `PUT /v1/admin/orders/:id/courier` (`{ courierId \| null }`)    | SUPERADMIN | Asignar, retirar o reasignar (D-8 provisional)                  |
+| `GET/POST/PATCH /v1/admin/courier-companies`                    | SUPERADMIN | Empresas de domiciliarios                                       |
+| `GET/POST/PATCH /v1/admin/couriers`                             | SUPERADMIN | Domiciliarios (alta con invitación, sin contraseña)             |
+| `GET /v1/admin/delivery-failures`, `POST …/:orderId/resolve`    | SUPERADMIN | Casos NO_RECIBIDO pendientes y marcarlos revisados              |
 
 - **Asignación automática** (`courierCandidates`, RN-13): domiciliarios de la ciudad del
   restaurante, disponibles, sin novedad abierta y con la cuenta activa; gana el menor
@@ -401,7 +409,12 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
   más de 15 minutos.
 - **D-4 (provisional):** un NO_RECIBIDO no reembolsa, no devuelve inventario, no marca finanzas y
   no toca pagos; queda pendiente de revisión hasta que el admin lo marca revisado con una nota.
-- **D-8 (provisional):** el admin no puede asignar a un domiciliario fuera de línea, con novedad
+- **Rechazo (D-5):** solo antes de aceptar (después, 409 `ASSIGNMENT_REJECT_NOT_ALLOWED`: se
+  reporta una novedad). Queda la constancia en `delivery_assignment_rejection` y un evento
+  ASSIGNMENT_REJECTED (solo admin); el pedido pasa al siguiente candidato con las reglas de arriba,
+  sin nadie que ya lo haya rechazado. Sin candidato queda sin domiciliario y se avisa a los
+  superadmins.
+- **D-8:** el admin no puede asignar a un domiciliario fuera de línea, con novedad
   abierta o de otra ciudad (409 `COURIER_UNAVAILABLE`, `COURIER_HAS_INCIDENT`,
   `COURIER_OTHER_CITY`). Tampoco puede conectarlo con una novedad abierta.
 - Eventos de dominio después del commit: `delivery.courier-assigned`,
@@ -410,18 +423,21 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
 
 ## Pagos
 
-| Endpoint                                                    | Rol                  | Qué hace                                                            |
-| ----------------------------------------------------------- | -------------------- | ------------------------------------------------------------------- |
-| `POST /v1/checkouts` y `GET /v1/checkouts/:id`              | CUSTOMER             | La compra trae `payment`: estado y `session` firmada para Wompi     |
-| `POST /v1/webhooks/wompi`                                   | Público (firma)      | Eventos `transaction.updated`: 200 si es válido, 401 si la firma no |
-| `GET /v1/admin/checkouts/pending-collection`                | SUPERADMIN           | Compras con el cobro sin aprobar (pendiente, rechazado, expirado)   |
-| `GET /v1/admin/checkouts/:id/payment`                       | SUPERADMIN           | El cobro de una compra, con el pagador                              |
-| `POST /v1/admin/checkouts/:id/collection` (`{ reference }`) | SUPERADMIN           | Recaudo corroborado en Wompi: aprueba toda la compra (inc. 46)      |
-| `GET /v1/admin/refunds?status=PENDING\|EXECUTED`            | SUPERADMIN           | Reembolsos de pedidos pagados que se rechazaron o cancelaron        |
-| `POST /v1/admin/refunds/:id/execution` (`{ reference }`)    | SUPERADMIN           | Registra un reembolso ya hecho: pagos del pedido a REFUNDED         |
-| `POST /v1/dev/payments/checkouts/:id/events` (`{ status }`) | CUSTOMER, SUPERADMIN | Solo con `PAYMENT_GATEWAY=fake`: simula el resultado del pago       |
+| Endpoint                                                      | Rol                  | Qué hace                                                            |
+| ------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------- |
+| `POST /v1/checkouts` y `GET /v1/checkouts/:id`                | CUSTOMER             | La compra trae `payment`: estado y `session` firmada para Wompi     |
+| `POST /v1/checkouts/:id/payment-attempts` (`Idempotency-Key`) | CUSTOMER             | Otro intento tras un rechazo, dentro de la hora (D-16)              |
+| `POST /v1/webhooks/wompi`                                     | Público (firma)      | Eventos `transaction.updated`: 200 si es válido, 401 si la firma no |
+| `GET /v1/admin/checkouts/pending-collection`                  | SUPERADMIN           | Compras con el cobro sin aprobar (pendiente, rechazado, expirado)   |
+| `GET /v1/admin/checkouts/:id/payment`                         | SUPERADMIN           | El cobro de una compra, con el pagador                              |
+| `POST /v1/admin/checkouts/:id/collection` (`{ reference }`)   | SUPERADMIN           | Recaudo corroborado en Wompi: aprueba toda la compra (inc. 46)      |
+| `GET /v1/admin/refunds?status=PENDING\|EXECUTED`              | SUPERADMIN           | Reembolsos de pedidos pagados que se rechazaron o cancelaron        |
+| `POST /v1/admin/refunds/:id/execution` (`{ reference }`)      | SUPERADMIN           | Registra un reembolso ya hecho: pagos del pedido a REFUNDED         |
+| `POST /v1/dev/payments/checkouts/:id/events` (`{ status }`)   | CUSTOMER, SUPERADMIN | Solo con `PAYMENT_GATEWAY=fake`: simula el resultado del pago       |
 
-- **Un cobro por compra** (D-9 provisional): el checkout crea, por pedido, `order_payment` FOOD y
+- **Solo Wompi** (D-15): sin efectivo ni contra entrega; otro medio es 422
+  `PAYMENT_METHOD_UNAVAILABLE`.
+- **Un cobro por compra** (D-9): el checkout crea, por pedido, `order_payment` FOOD y
   DELIVERY en PENDING y un solo `payment_transaction` CHARGE por la suma de los totales. Ningún
   monto viene del cliente. La referencia que va a Wompi es el id del cobro (`payment.transactionId`).
 - **`payment.session`** (D-2): `publicKey`, `reference`, `amountInCents` (COP × 100), `currency`,
@@ -431,14 +447,21 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
   eventos y la frescura del `timestamp` (`PAYMENT_WEBHOOK_MAX_AGE`). El monto y la moneda deben
   coincidir con el cobro. Duplicados y entregas simultáneas se aplican una vez. APPROVED es final;
   un APPROVED tardío (tras un rechazo, una expiración o una cancelación) se acepta y, si el pedido
-  ya no sigue, deja un reembolso pendiente (D-13 provisional).
-- **Reembolsos** (D-14 provisional): no se llama a la API de la pasarela. El admin hace el
+  ya no sigue, deja un reembolso pendiente (D-13). Si dos intentos de la misma compra llegan
+  aprobados, el segundo queda como reembolso pendiente sin pedido (`reason: DUPLICATE_CHARGE`).
+- **Reintento (D-16):** tras un rechazo, dentro de la hora, `POST /v1/checkouts/:id/payment-attempts`
+  abre un cobro nuevo (referencia nueva, mismo monto recalculado). La misma `Idempotency-Key`
+  devuelve el mismo intento (200). 409 `PAYMENT_ALREADY_APPROVED`, `PAYMENT_EXPIRED` (compra
+  nueva), `PAYMENT_STILL_PENDING` o `PAYMENT_RETRY_ORDERS_CLOSED`. `payment` trae `attempts` y
+  `retryAllowed`; `expiresAt` es el de la compra.
+- **Reembolsos** (D-14, por ahora): no se llama a la API de la pasarela. El admin hace el
   reembolso fuera del sistema y lo registra con su referencia. Un pedido cancelado o rechazado sin
   pagar deja sus conceptos en REJECTED.
-- **Expiración** (D-12 provisional): cada minuto, los CHARGE PENDING más viejos que
-  `PAYMENT_PENDING_TTL` (1h) pasan a VOIDED (`expired: true`). No se tocan los pedidos ni el
-  inventario; el admin los ve en las compras por corroborar.
-- El restaurante y el domiciliario no ven nada del cobro. Los logs nunca incluyen el cuerpo del
+- **Expiración** (D-12): cada minuto, las compras sin pago aprobado con más de
+  `PAYMENT_PENDING_TTL` (1h) desde su creación: el intento PENDING pasa a VOIDED (`expired: true`),
+  los pedidos se cancelan y el inventario vuelve una vez. Un rechazo de la pasarela no cancela nada
+  antes de la hora.
+- El restaurante solo ve si el pedido está pagado (D-15); el domiciliario no ve nada del cobro. Los logs nunca incluyen el cuerpo del
   webhook, los secretos, las llaves, `Idempotency-Key` ni `X-Event-Checksum`.
 - El adaptador de Wompi sigue la documentación pública, pero **no está verificado contra el
   sandbox** todavía (no hay llaves de prueba).
@@ -526,7 +549,8 @@ Para usar Wompi de verdad: `PAYMENT_GATEWAY=wompi`, las cuatro llaves `WOMPI_*` 
 - **Fotos:** el navegador pide la URL (JPG, PNG o WebP, máximo 8 MB), sube con `PUT` y los
   `headers` devueltos (tipo y tamaño exactos van firmados; vence en `S3_UPLOAD_URL_TTL`), y envía
   la `key` en `photoKeys`. Al crear la reseña se verifica que cada objeto exista, esté bajo el
-  prefijo del cliente (`reviews/<usuario>/`), tenga el tipo firmado y no esté en otra reseña; si no,
+  prefijo del cliente (`reviews/<usuario>/`), tenga el tipo firmado, su contenido real sea de ese
+  tipo (firma de los primeros bytes: `INVALID_CONTENT` si no) y no esté en otra reseña; si no,
   422 `INVALID_REVIEW_PHOTO` con el motivo por foto. Las lecturas devuelven URL firmadas de vida
   corta (`S3_DOWNLOAD_URL_TTL`). Si el almacenamiento no responde: 503 `STORAGE_UNAVAILABLE`.
 - **Público:** sin datos del cliente salvo `reviewerName` ("Camila R.", D-24). La calificación
@@ -537,7 +561,9 @@ Para usar Wompi de verdad: `PAYMENT_GATEWAY=wompi`, las cuatro llaves `WOMPI_*` 
   de la calificación) o la mantiene visible (`restore`). Ya moderada, el restaurante no la vuelve a
   reportar. El cliente ve la suya con `hidden: true`.
 - **Notificaciones (D-26):** se crean después del commit a partir de los eventos de dominio. Pedido
-  nuevo → restaurante; cambios de estado → cliente (y el restaurante si otro cancela); asignación y
+  nuevo → restaurante, cuando el pago queda aprobado (D-15); reseña nueva → restaurante; cambios de
+  estado → cliente (y el restaurante si otro cancela; la cancelación por pago vencido, solo al
+  cliente); rechazo sin otro domiciliario y suspensión con pedidos en curso (D-20) → superadmins; asignación y
   liberación → domiciliario; NO_RECIBIDO → cliente, restaurante y superadmins; pago aprobado o no
   aprobado → cliente; liquidación pagada → proveedor. Nadie recibe aviso de lo que hizo él mismo. Si
   guardar el aviso falla, se registra en el log y el pedido no se revierte. Sin push, correo ni
@@ -574,7 +600,8 @@ Lo que el frontend necesitaba y la API no tenía.
 
 - **Menú al gusto:** `[{ group: { id, mealService, name, sortOrder }, options: [{ id, name,
 description, price }] }]`, por servicio (desayuno, almuerzo, cena), grupo (`sort_order`) y
-  nombre. 404 `RESTAURANT_NOT_FOUND` si el restaurante no existe o está suspendido. Con los `id`
+  nombre, solo de los servicios que el restaurante tiene activos (D-29; los restaurantes traen
+  `activeMealServices`). 404 `RESTAURANT_NOT_FOUND` si el restaurante no existe o está suspendido. Con los `id`
   elegidos: `POST /v1/cart/items { type: "CUSTOM_MEAL", restaurantId, mealService, optionIds }`.
 - **Destino del pedido:** `GET /v1/orders/:id` trae `destination { label, addressLine, sector,
 reference, latitude, longitude }`, la copia guardada en `delivery` al pagar.
@@ -596,8 +623,8 @@ headers, expiresAt }`.
 
 - La clave es `restaurants/<restaurante>/<restaurant|product|promotion>/<uuid>.<ext>`. Al guardar,
   la API verifica que sea del restaurante y que el objeto exista con el tipo y el tamaño
-  permitidos: si no, 422 `INVALID_IMAGE` con `details.reason` (`NOT_OWNED`, `NOT_UPLOADED`,
-  `INVALID_TYPE`, `TOO_LARGE`). Si el almacenamiento no responde, 503 `STORAGE_UNAVAILABLE`.
+  permitidos y un contenido real de ese tipo: si no, 422 `INVALID_IMAGE` con `details.reason`
+  (`NOT_OWNED`, `NOT_UPLOADED`, `INVALID_TYPE`, `INVALID_CONTENT`, `TOO_LARGE`). Si el almacenamiento no responde, 503 `STORAGE_UNAVAILABLE`.
 - Las URL externas http(s) se siguen aceptando y se devuelven tal cual.
 - Al leer (catálogo, perfil, promociones, carrito), una clave sale como URL firmada de
   `S3_IMAGE_URL_TTL` (12 h por defecto). El frontend debe usar `imageUrl` tal como llega y no

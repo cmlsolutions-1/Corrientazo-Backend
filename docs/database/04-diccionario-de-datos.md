@@ -348,7 +348,7 @@ se repiten en cada tabla. Los nombres de las restricciones están en [`schema.sq
 |---|---|---|---|---|---|
 | id | bigint identity | | | PK | [I] |
 | order_id | uuid | | | FK → customer_order | [C] |
-| event_type | varchar(30) | | | CREATED, STATUS_CHANGED, COURIER_ASSIGNED, COURIER_UNASSIGNED, ASSIGNMENT_ACCEPTED, NAVIGATION_STARTED, PICKUP_VERIFIED, DELIVERY_VERIFIED, DELIVERY_FAILED, DELIVERY_FAILURE_RESOLVED, DELIVERY_REVIEWED, PAYMENT_STATUS_CHANGED, PAYOUT_AUTHORIZED, PAYOUT_PAID | [C] |
+| event_type | varchar(30) | | | CREATED, STATUS_CHANGED, COURIER_ASSIGNED, COURIER_UNASSIGNED, ASSIGNMENT_ACCEPTED, ASSIGNMENT_REJECTED (D-5; solo lo ve el admin), NAVIGATION_STARTED, PICKUP_VERIFIED, DELIVERY_VERIFIED, DELIVERY_FAILED, DELIVERY_FAILURE_RESOLVED, DELIVERY_REVIEWED, PAYMENT_STATUS_CHANGED, PAYOUT_AUTHORIZED, PAYOUT_PAID | [C] |
 | from_status / to_status | varchar(15) | ✓ | | Obligatorio to_status en STATUS_CHANGED | [C] |
 | actor_user_id | uuid | ✓ | | FK → app_user; NULL = sistema | [C] `actorId: 'sistema'` |
 | description | varchar(500) | | | Texto legible ("Asignación automática a …") | [C] `action` |
@@ -416,6 +416,15 @@ se repiten en cada tabla. Los nombres de las restricciones están en [`schema.sq
 | failed_at | timestamptz | ✓ | | Momento del NO_RECIBIDO | [C] |
 | failure_resolution_note | varchar(1000) | ✓ | | Resolución del caso | [D] decisión 9 |
 | failure_resolved_at / failure_resolved_by_user_id | timestamptz / uuid | ✓ | | Cierre del caso (ambos o ninguno) | [D] decisión 9 |
+
+### `delivery_assignment_rejection`: rechazo de una asignación (solo inserción) [D] D-5
+| Columna | Tipo | N | Defecto | Descripción | Origen |
+|---|---|---|---|---|---|
+| id | uuid | | gen_random_uuid() | PK | [I] |
+| order_id | uuid | | | FK → delivery. Pedido cuya asignación se rechazó | [D] |
+| courier_id | uuid | | | FK → courier. Quien rechazó; queda excluido de la reasignación automática de ese pedido | [D] |
+| reason | varchar(300) | | | Motivo (≥ 3 caracteres sin espacios). Solo lo ve el admin | [D] |
+| rejected_at | timestamptz | | now() | Momento del rechazo | [D] |
 
 ---
 

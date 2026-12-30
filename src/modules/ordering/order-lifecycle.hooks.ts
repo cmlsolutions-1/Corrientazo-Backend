@@ -31,11 +31,16 @@ export interface DeferredEvent {
   payload: object
 }
 
+/** Por qué el sistema (sin usuario) cambió el estado. */
+export type SystemReason = 'PAYMENT_EXPIRED'
+
 export interface OrderStatusChange {
   orderId: string
   from: OrderStatus
   to: OrderStatus
-  actorUserId: string
+  /** null = el sistema (`reason` dice por qué). */
+  actorUserId: string | null
+  reason?: SystemReason
 }
 
 /**
@@ -47,6 +52,14 @@ export interface OrderStatusChange {
  *   único de la compra; reembolso pendiente o cobro anulado al rechazar o cancelar.
  */
 export abstract class OrderLifecycleHooks {
+  /**
+   * Antes de cambiar el estado, dentro de la transacción: lanza si el cambio no se permite por una
+   * regla de otro módulo (D-15: sin pago aprobado no se confirma ni se prepara).
+   */
+  beforeStatusChange(_manager: EntityManager, _change: OrderStatusChange): Promise<void> {
+    return Promise.resolve()
+  }
+
   abstract ordersCreated(
     manager: EntityManager,
     orders: readonly CreatedOrder[],

@@ -586,7 +586,8 @@ CREATE TABLE order_event (
   created_at     timestamptz   NOT NULL DEFAULT now(),
   CONSTRAINT ck_order_event_type CHECK (event_type IN (
     'CREATED', 'STATUS_CHANGED', 'COURIER_ASSIGNED', 'COURIER_UNASSIGNED',
-    'ASSIGNMENT_ACCEPTED', 'NAVIGATION_STARTED', 'PICKUP_VERIFIED', 'DELIVERY_VERIFIED',
+    'ASSIGNMENT_ACCEPTED', 'ASSIGNMENT_REJECTED', 'NAVIGATION_STARTED', 'PICKUP_VERIFIED',
+    'DELIVERY_VERIFIED',
     'DELIVERY_FAILED', 'DELIVERY_FAILURE_RESOLVED', 'DELIVERY_REVIEWED',
     'PAYMENT_STATUS_CHANGED', 'PAYOUT_AUTHORIZED', 'PAYOUT_PAID')),
   CONSTRAINT ck_order_event_status_change CHECK (event_type <> 'STATUS_CHANGED' OR to_status IS NOT NULL)
@@ -712,6 +713,20 @@ CREATE TABLE delivery (
 CREATE INDEX ix_delivery_courier ON delivery (courier_id, assignment_status) WHERE courier_id IS NOT NULL;
 CREATE INDEX ix_delivery_open_failures ON delivery (failed_at)
   WHERE failed_at IS NOT NULL AND failure_resolved_at IS NULL;
+
+-- Rechazos de una asignación (D-5, decidido 2026-12-30): el domiciliario asignado que aún no
+-- acepta puede rechazar con un motivo; el sistema reasigna al siguiente disponible excluyendo a
+-- todos los que ya rechazaron ese pedido. Solo inserción: es la constancia de quién, cuándo y por qué.
+CREATE TABLE delivery_assignment_rejection (
+  id           uuid          PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id     uuid          NOT NULL REFERENCES delivery (order_id),
+  courier_id   uuid          NOT NULL REFERENCES courier (id),
+  reason       varchar(300)  NOT NULL,
+  rejected_at  timestamptz   NOT NULL DEFAULT now(),
+  CONSTRAINT ck_delivery_assignment_rejection_reason CHECK (char_length(btrim(reason)) >= 3)
+);
+CREATE INDEX ix_delivery_assignment_rejection_order   ON delivery_assignment_rejection (order_id, rejected_at);
+CREATE INDEX ix_delivery_assignment_rejection_courier ON delivery_assignment_rejection (courier_id, rejected_at DESC);
 
 -- =============================================================================
 -- 9. PAGOS
@@ -948,6 +963,9 @@ CREATE TRIGGER trg_order_event_immutable
   FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
 CREATE TRIGGER trg_commission_rule_immutable
   BEFORE UPDATE OR DELETE ON commission_rule
+  FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
+CREATE TRIGGER trg_delivery_assignment_rejection_immutable
+  BEFORE UPDATE OR DELETE ON delivery_assignment_rejection
   FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
 
 -- updated_at automático en toda tabla base que tenga esa columna.

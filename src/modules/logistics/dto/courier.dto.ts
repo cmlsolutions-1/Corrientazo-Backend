@@ -190,6 +190,16 @@ export class ReportIncidentDto {
   note: string
 }
 
+/** D-5: motivo del rechazo de una asignación (antes de aceptarla). */
+export class RejectAssignmentDto {
+  @ApiProperty({ minLength: 3, maxLength: 300, example: 'Estoy lejos del restaurante.' })
+  @Transform(trim)
+  @IsString({ message: 'Cuéntanos por qué no puedes tomar el pedido (mínimo 3 caracteres).' })
+  @MinLength(3, { message: 'Cuéntanos por qué no puedes tomar el pedido (mínimo 3 caracteres).' })
+  @MaxLength(300, { message: 'El motivo admite máximo 300 caracteres.' })
+  reason: string
+}
+
 /** Posición del GPS del teléfono (`CourierPosition` de lib/tracking.ts). */
 export class LocationDto {
   @ApiProperty({ example: 4.5362 })

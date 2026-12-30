@@ -140,6 +140,22 @@ export class S3ObjectStorage
     })
   }
 
+  async readPrefix(key: string, length: number): Promise<Uint8Array | null> {
+    try {
+      const object = await this.client.send(
+        new GetObjectCommand({ Bucket: this.bucket, Key: key, Range: `bytes=0-${length - 1}` }),
+      )
+      return object.Body ? await object.Body.transformToByteArray() : new Uint8Array()
+    } catch (error) {
+      if (isNotFound(error)) return null
+      // Un objeto vacío no admite un rango: no es una imagen.
+      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 416) {
+        return new Uint8Array()
+      }
+      throw new StorageUnavailableError(error)
+    }
+  }
+
   async stat(key: string): Promise<StoredObject | null> {
     try {
       const head = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }))

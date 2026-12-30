@@ -5,6 +5,7 @@ import { DomainException } from '../../../common/errors/domain.exception.js'
 import {
   MEAL_SERVICES,
   type MealService,
+  RestaurantMealService,
 } from '../../restaurants/entities/restaurant-meal-service.entity.js'
 import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
 import { RestaurantOwnershipService } from '../../restaurants/restaurant-ownership.service.js'
@@ -58,7 +59,9 @@ export class CustomMenuService {
    * Opciones activas de un restaurante visible, agrupadas como en `CustomMealBuilder` del
    * frontend: servicio, grupo (`sort_order`) y, dentro del grupo, por nombre (no hay una columna
    * de orden por opción; es el mismo orden del carrito). 404 si el restaurante no existe, está
-   * suspendido o su ciudad no está activa.
+   * suspendido o su ciudad no está activa. Solo de los servicios que el restaurante tiene activos
+   * (D-29): un servicio inactivo devuelve una lista vacía. El horario lo sigue evaluando la
+   * cotización.
    */
   async listPublic(
     restaurantId: string,
@@ -73,6 +76,11 @@ export class CustomMenuService {
     const rows = await this.options
       .createQueryBuilder('o')
       .innerJoinAndSelect('o.optionGroup', 'g')
+      .innerJoin(
+        RestaurantMealService,
+        'rs',
+        'rs.restaurant_id = o.restaurant_id AND rs.meal_service = g.meal_service AND rs.active',
+      )
       .where('o.restaurantId = :restaurantId AND o.active = true', { restaurantId })
       .andWhere(mealService ? 'g.mealService = :mealService' : 'TRUE', { mealService })
       .orderBy('g.sortOrder', 'ASC')

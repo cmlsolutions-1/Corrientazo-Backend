@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource } from '@nestjs/typeorm'
 import { type DataSource, In, Not } from 'typeorm'
+import { effectiveCharge } from '../payment-state.js'
 import type { Page } from '../../../common/pagination/page.dto.js'
 import type { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import { Checkout } from '../../ordering/entities/checkout.entity.js'
@@ -38,23 +39,40 @@ export class PaymentAdminService {
     private readonly events: EventEmitter2,
   ) {}
 
-  /** Cobros de compras sin aprobar (PENDING, rechazados, con error o expirados), los más viejos primero. */
+  /**
+   * Compras sin pago aprobado (intento vigente PENDING, rechazado, con error o expirado), las más
+   * viejas primero. Una fila por compra: su intento más reciente (D-16).
+   */
   async pendingCollections(page: PageQueryDto): Promise<Page<AdminChargeDto>> {
-    const [rows, total] = await this.dataSource.getRepository(PaymentTransaction).findAndCount({
-      where: { transactionType: 'CHARGE', status: Not('APPROVED') },
-      relations: CHARGE_RELATIONS,
-      order: { createdAt: 'ASC', id: 'ASC' },
-      take: page.limit,
-      skip: page.offset,
-    })
+    const [rows, total] = await this.dataSource
+      .getRepository(PaymentTransaction)
+      .createQueryBuilder('t')
+      .leftJoinAndSelect('t.checkout', 'c')
+      .leftJoinAndSelect('c.user', 'u')
+      .leftJoinAndSelect('c.orders', 'o')
+      .leftJoinAndSelect('o.restaurant', 'r')
+      .leftJoinAndSelect('t.confirmedBy', 'cb')
+      .where(`t.transaction_type = 'CHARGE' AND t.status <> 'APPROVED'`)
+      .andWhere(
+        `NOT EXISTS (SELECT 1 FROM payment_transaction n
+                     WHERE n.checkout_id = t.checkout_id AND n.transaction_type = 'CHARGE'
+                       AND (n.status = 'APPROVED' OR (n.created_at, n.id) > (t.created_at, t.id)))`,
+      )
+      .orderBy('t.created_at', 'ASC')
+      .addOrderBy('t.id', 'ASC')
+      .skip(page.offset)
+      .take(page.limit)
+      .getManyAndCount()
     return { items: rows.map(toAdminCharge), total, limit: page.limit, offset: page.offset }
   }
 
+  /** El intento vigente de la compra: el aprobado o, si no hay, el más reciente. */
   async charge(checkoutId: string): Promise<AdminChargeDto> {
-    const charge = await this.dataSource.getRepository(PaymentTransaction).findOne({
+    const charges = await this.dataSource.getRepository(PaymentTransaction).find({
       where: { checkoutId, transactionType: 'CHARGE' },
       relations: CHARGE_RELATIONS,
     })
+    const charge = effectiveCharge(charges)
     if (!charge) throw await this.missingCharge(checkoutId)
     return toAdminCharge(charge)
   }
@@ -63,10 +81,9 @@ export class PaymentAdminService {
     let deferred: DeferredEvent[] = []
     await this.dataSource.transaction(async (manager) => {
       await this.ledger.lockReferences(manager)
-      const charge = await manager.findOne(PaymentTransaction, {
-        where: { checkoutId, transactionType: 'CHARGE' },
-        lock: { mode: 'pessimistic_write' },
-      })
+      await this.ledger.lockCheckout(manager, checkoutId)
+      // Se corrobora el intento vigente; si alguno ya está aprobado, la compra ya está cobrada.
+      const charge = effectiveCharge(await this.ledger.charges(manager, checkoutId, true))
       if (!charge) throw await this.missingCharge(checkoutId)
       if (charge.status === 'APPROVED') throw PaymentsErrors.alreadyCollected()
       if (await this.ledger.referenceTaken(manager, charge.gateway, reference, charge.id)) {
@@ -103,7 +120,8 @@ export class PaymentAdminService {
 
   /**
    * El admin ejecutó el reembolso fuera del sistema (no se llama a la API de reembolsos de la
-   * pasarela) y registra su referencia: los conceptos aprobados del pedido pasan a REFUNDED.
+   * pasarela) y registra su referencia: los conceptos aprobados del pedido pasan a REFUNDED. El de un
+   * cobro duplicado (sin pedido) solo queda registrado: los pedidos siguen pagados con el otro.
    */
   async executeRefund(
     refundId: string,
@@ -116,7 +134,7 @@ export class PaymentAdminService {
         where: { id: refundId, transactionType: 'REFUND' },
         lock: { mode: 'pessimistic_write' },
       })
-      if (!refund?.orderId) throw PaymentsErrors.refundNotFound()
+      if (!refund) throw PaymentsErrors.refundNotFound()
       if (refund.status !== 'PENDING') throw PaymentsErrors.refundNotPending()
       if (await this.ledger.referenceTaken(manager, refund.gateway, reference, refund.id)) {
         throw PaymentsErrors.referenceTaken()
@@ -133,6 +151,7 @@ export class PaymentAdminService {
           confirmedAt: now,
         },
       )
+      if (!refund.orderId) return
       const approved = await manager.find(OrderPayment, {
         where: { orderId: refund.orderId, status: 'APPROVED' },
         order: { id: 'ASC' },

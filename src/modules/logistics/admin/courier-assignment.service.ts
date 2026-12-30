@@ -9,7 +9,10 @@ import { CustomerOrder, type OrderStatus } from '../../ordering/entities/custome
 import { OrderEvent } from '../../ordering/entities/order-event.entity.js'
 import type { DeferredEvent } from '../../ordering/order-lifecycle.hooks.js'
 import { OrderingErrors } from '../../ordering/ordering.errors.js'
-import type { AdminOrderDeliveryDto } from '../dto/admin-logistics.dto.js'
+import { Restaurant } from '../../restaurants/entities/restaurant.entity.js'
+import { DispatchService } from '../dispatch/dispatch.service.js'
+import { DeliveryAssignmentRejection } from '../entities/assignment-rejection.entity.js'
+import type { AdminOrderDeliveryDto, AssignmentRejectionDto } from '../dto/admin-logistics.dto.js'
 import { CourierIncident } from '../entities/courier-incident.entity.js'
 import { Courier } from '../entities/courier.entity.js'
 import { Delivery } from '../entities/delivery.entity.js'
@@ -17,6 +20,7 @@ import {
   CourierAssignedEvent,
   CourierUnassignedEvent,
   DELIVERY_EVENTS,
+  DeliveryNeedsCourierEvent,
 } from '../events/delivery-events.js'
 import { LogisticsErrors } from '../logistics.errors.js'
 
@@ -46,6 +50,7 @@ export class CourierAssignmentService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly settlements: SettlementService,
     private readonly events: EventEmitter2,
+    private readonly dispatch: DispatchService,
   ) {}
 
   async assign(
@@ -98,6 +103,88 @@ export class CourierAssignmentService {
     })
     for (const event of deferred) this.events.emit(event.name, event.payload)
     return this.view(orderId)
+  }
+
+  /**
+   * D-5: el domiciliario asignado rechazó el pedido (ya registrado por quien llama, en la misma
+   * transacción y con la entrega bloqueada). Pasa al siguiente candidato con las reglas de la
+   * asignación automática (ciudad, conectado, sin novedad, cuenta activa; puntaje de RN-13),
+   * excluyendo a todos los que ya rechazaron este pedido y a los cuya comisión no cubre el descuento
+   * de domicilio. Sin candidato, queda sin domiciliario y se avisa a los superadmins.
+   */
+  async reassignAfterRejection(
+    manager: EntityManager,
+    order: CustomerOrder,
+    previousCourierId: string,
+    actorUserId: string,
+    now = new Date(),
+  ): Promise<DeferredEvent[]> {
+    const restaurant = await manager.findOneByOrFail(Restaurant, { id: order.restaurantId })
+    const rejected = await manager.find(DeliveryAssignmentRejection, {
+      select: { id: true, courierId: true },
+      where: { orderId: order.id },
+    })
+    const candidates = await this.dispatch.candidates(restaurant, {
+      manager,
+      lock: true,
+      exclude: [...new Set([previousCourierId, ...rejected.map((row) => row.courierId)])],
+    })
+    const next = candidates.find(
+      (candidate) =>
+        percentOf(order.deliveryFee, candidate.serviceCommissionPct) >=
+        order.deliveryDiscountAmount,
+    )
+    const delivery = await manager.findOneByOrFail(Delivery, { orderId: order.id })
+    const pct =
+      next?.serviceCommissionPct ??
+      (await this.settlements.defaultDeliveryCommissionPct(delivery.cityId, now))
+    await manager.update(
+      Delivery,
+      { orderId: order.id },
+      next
+        ? {
+            courierId: next.courierId,
+            assignmentStatus: 'ASSIGNED',
+            assignedAt: now,
+            acceptedAt: null,
+          }
+        : { courierId: null, assignmentStatus: 'UNASSIGNED', assignedAt: null, acceptedAt: null },
+    )
+    await manager.update(CustomerOrder, { id: order.id }, { deliveryCommissionPct: pct })
+
+    await manager.insert(OrderEvent, {
+      orderId: order.id,
+      eventType: 'COURIER_UNASSIGNED',
+      actorUserId,
+      description: next
+        ? 'Domiciliario reasignado automáticamente tras un rechazo'
+        : 'Sin domiciliario: rechazó la asignación y no hay otro disponible',
+      metadata: { courierId: previousCourierId, reason: 'REJECTED' },
+    })
+    const deferred: DeferredEvent[] = [
+      {
+        name: DELIVERY_EVENTS.courierUnassigned,
+        payload: new CourierUnassignedEvent(order.id, previousCourierId, 'REJECTED'),
+      },
+    ]
+    if (!next) {
+      deferred.push({
+        name: DELIVERY_EVENTS.needsCourier,
+        payload: new DeliveryNeedsCourierEvent(order.id),
+      })
+      return deferred
+    }
+    await manager.insert(OrderEvent, {
+      orderId: order.id,
+      eventType: 'COURIER_ASSIGNED',
+      description: 'Domiciliario asignado automáticamente',
+      metadata: { courierId: next.courierId, source: 'AUTO' },
+    })
+    deferred.push({
+      name: DELIVERY_EVENTS.courierAssigned,
+      payload: new CourierAssignedEvent(order.id, next.courierId, 'AUTO'),
+    })
+    return deferred
   }
 
   private async assignableCourier(
@@ -155,6 +242,24 @@ export class CourierAssignmentService {
       })
     }
     return deferred
+  }
+
+  async rejections(orderId: string): Promise<AssignmentRejectionDto[]> {
+    const manager = this.dataSource.manager
+    if (!(await manager.existsBy(CustomerOrder, { id: orderId }))) {
+      throw OrderingErrors.orderNotFound()
+    }
+    const rows = await manager.find(DeliveryAssignmentRejection, {
+      where: { orderId },
+      relations: { courier: { user: true } },
+      order: { rejectedAt: 'ASC', id: 'ASC' },
+    })
+    return rows.map((row) => ({
+      id: row.id,
+      courier: { id: row.courierId, name: row.courier?.user?.fullName ?? '' },
+      reason: row.reason,
+      rejectedAt: row.rejectedAt.toISOString(),
+    }))
   }
 
   private async view(orderId: string): Promise<AdminOrderDeliveryDto> {

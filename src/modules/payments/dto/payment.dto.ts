@@ -12,6 +12,7 @@ import {
   TRANSACTION_STATUSES,
   type TransactionStatus,
 } from '../entities/payment-transaction.entity.js'
+import { PROVIDER_PAYMENT_STATUSES, type ProviderPaymentStatus } from '../payment-state.js'
 
 // ---- Cliente ----
 
@@ -27,22 +28,48 @@ export class ChargeSessionDto {
   @ApiProperty({ example: 'https://checkout.wompi.co/p/' }) webCheckoutUrl: string
 }
 
+/**
+ * El cobro de la compra: el intento vigente (el aprobado o, si no hay, el más reciente; D-16).
+ * `transactionId` es la referencia de ese intento y cambia con cada reintento.
+ */
 export class CheckoutPaymentDto {
-  @ApiProperty({ format: 'uuid' }) transactionId: string
+  @ApiProperty({ format: 'uuid', description: 'Referencia del intento vigente' })
+  transactionId: string
   @ApiProperty({ enum: TRANSACTION_STATUSES }) status: TransactionStatus
-  @ApiProperty({ description: 'true = expiró sin respuesta de la pasarela (status VOIDED)' })
+  @ApiProperty({
+    description:
+      'true = pasó el plazo de la compra sin pago aprobado (o el intento ya se marcó VOIDED por ' +
+      'expiración); los pedidos se cancelan (D-12)',
+  })
   expired: boolean
   @ApiProperty({ example: '33600', description: 'Total de la compra en COP' }) amount: string
   @ApiProperty({ example: 'COP' }) currency: string
   @ApiProperty({ example: 'WOMPI' }) gateway: string
-  @ApiProperty({ format: 'date-time', description: 'Después de esto el cobro expira' })
+  @ApiProperty({
+    format: 'date-time',
+    description: 'Plazo para pagar: PAYMENT_PENDING_TTL desde la compra (no desde cada intento)',
+  })
   expiresAt: string
+  @ApiProperty({ example: 1, description: 'Intentos de pago de la compra' })
+  attempts: number
+  @ApiProperty({
+    description:
+      'true = se puede abrir otro intento con POST /checkouts/:id/payment-attempts (el vigente ' +
+      'fue rechazado, anulado o con error, dentro del plazo y con todos los pedidos vivos)',
+  })
+  retryAllowed: boolean
   @ApiProperty({
     type: ChargeSessionDto,
     nullable: true,
-    description: 'Solo mientras el cobro está PENDING',
+    description: 'Solo mientras el intento vigente está PENDING y dentro del plazo',
   })
   session: ChargeSessionDto | null
+}
+
+/** Estado del cobro de un pedido para el restaurante (D-15): sin montos ni referencias. */
+export class ProviderOrderPaymentDto {
+  @ApiProperty({ enum: PROVIDER_PAYMENT_STATUSES }) status: ProviderPaymentStatus
+  @ApiProperty({ example: 'Esperando pago' }) label: string
 }
 
 /** Estado de cobro de un pedido por concepto (`foodPaymentStatus` / `deliveryPaymentStatus`). */
@@ -131,10 +158,25 @@ export class RefundsQueryDto extends PageQueryDto {
   status?: RefundFilter
 }
 
+export const REFUND_REASONS = ['ORDER_RELEASED', 'DUPLICATE_CHARGE'] as const
+export type RefundReason = (typeof REFUND_REASONS)[number]
+
 export class AdminRefundDto {
   @ApiProperty({ format: 'uuid' }) id: string
   @ApiProperty({ format: 'uuid' }) checkoutId: string
-  @ApiProperty({ type: AdminChargeOrderDto }) order: AdminChargeOrderDto
+  @ApiProperty({
+    enum: REFUND_REASONS,
+    description:
+      'ORDER_RELEASED: pedido rechazado o cancelado ya pagado; DUPLICATE_CHARGE: un segundo ' +
+      'intento aprobado de la misma compra (se reembolsa entero, sin pedido)',
+  })
+  reason: RefundReason
+  @ApiProperty({
+    type: AdminChargeOrderDto,
+    nullable: true,
+    description: 'null con DUPLICATE_CHARGE',
+  })
+  order: AdminChargeOrderDto | null
   @ApiProperty({ type: PayerDto }) customer: PayerDto
   @ApiProperty({ example: '16800' }) amount: string
   @ApiProperty({ example: 'COP' }) currency: string

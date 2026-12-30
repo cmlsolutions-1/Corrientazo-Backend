@@ -1,4 +1,5 @@
 import { HttpException } from '@nestjs/common'
+import type { EventEmitter2 } from '@nestjs/event-emitter'
 import { QueryFailedError, type DataSource, type Repository } from 'typeorm'
 import { StorageUnavailableError } from '../../common/storage/object-storage.js'
 import type { Product } from '../catalog/entities/product.entity.js'
@@ -42,7 +43,9 @@ function setup(order: Partial<CustomerOrder> | null = { customerId: USER, status
     stat: vi.fn().mockResolvedValue({ contentType: 'image/jpeg', sizeBytes: 2048 }),
     presignUpload: vi.fn(),
     presignDownload: vi.fn(),
+    readPrefix: vi.fn().mockResolvedValue(Uint8Array.from([0xff, 0xd8, 0xff, 0xe0])),
   }
+  const events = { emit: vi.fn() }
   const presenter = { toOwn: vi.fn().mockResolvedValue({ id: 'rv1' }) }
   const service = new ReviewsService(
     dataSource,
@@ -53,8 +56,9 @@ function setup(order: Partial<CustomerOrder> | null = { customerId: USER, status
     {} as Repository<Product>,
     storage,
     presenter as unknown as ReviewPresenter,
+    events as unknown as EventEmitter2,
   )
-  return { service, manager, reviews, photos, storage }
+  return { service, manager, reviews, photos, storage, events }
 }
 
 async function errorOf(promise: Promise<unknown>) {
@@ -158,6 +162,29 @@ describe('ReviewsService.create', () => {
       ],
     })
     expect(manager.save).not.toHaveBeenCalled()
+  })
+
+  it('rechaza un archivo cuyo contenido no es la imagen firmada (texto como JPEG)', async () => {
+    const { service, storage, manager } = setup()
+    storage.readPrefix.mockResolvedValue(new TextEncoder().encode('no soy una imagen'))
+    const { status, body } = await errorOf(service.create(USER, 'o1', dto([KEY(1)])))
+    expect([status, body.code]).toEqual([422, 'INVALID_REVIEW_PHOTO'])
+    expect(body.details).toEqual({ photos: [{ index: 0, reason: 'INVALID_CONTENT' }] })
+    expect(manager.save).not.toHaveBeenCalled()
+  })
+
+  it('una reseña nueva avisa al restaurante después de guardarla (D-26)', async () => {
+    const { service, events } = setup({ customerId: USER, status: 'DELIVERED', restaurantId: 'r1' })
+    await service.create(USER, 'o1', dto())
+    expect(events.emit).toHaveBeenCalledWith(
+      'review.created',
+      expect.objectContaining({
+        reviewId: 'rv1',
+        orderId: 'o1',
+        restaurantId: 'r1',
+        foodRating: 5,
+      }),
+    )
   })
 
   it('almacenamiento caído: 503 STORAGE_UNAVAILABLE', async () => {

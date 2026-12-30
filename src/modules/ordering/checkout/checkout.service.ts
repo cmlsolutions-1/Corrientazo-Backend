@@ -126,8 +126,11 @@ export class CheckoutService {
     return { checkout: await this.load(outcome.checkoutId), replayed: outcome.kind === 'replayed' }
   }
 
+  /** D-15: solo Wompi (canal GATEWAY); sin efectivo, contra entrega ni transferencia manual. */
   private async paymentMethod(manager: EntityManager, code = DEFAULT_PAYMENT_METHOD) {
-    const method = await manager.findOne(PlatformPaymentMethod, { where: { code, active: true } })
+    const method = await manager.findOne(PlatformPaymentMethod, {
+      where: { code, active: true, channel: 'GATEWAY' },
+    })
     if (!method) throw OrderingErrors.paymentMethodUnavailable()
     return method.code
   }

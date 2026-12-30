@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
 import { type DataSource, In, type Repository, type SelectQueryBuilder } from 'typeorm'
 import type { Page, PageQueryDto } from '../../common/pagination/page.dto.js'
+import {
+  detectImageType,
+  IMAGE_SIGNATURE_BYTES,
+  type ImageSignature,
+} from '../../common/storage/image-signature.js'
 import { ObjectStorage, StorageUnavailableError } from '../../common/storage/object-storage.js'
 import { Product } from '../catalog/entities/product.entity.js'
 import { reviewIncludesProduct } from '../catalog/products/product-reviews.sql.js'
@@ -26,6 +32,7 @@ import {
   reviewBlock,
 } from './review-rules.js'
 import { ReviewsErrors } from './reviews.errors.js'
+import { REVIEW_EVENTS, ReviewCreatedEvent } from './events/review-events.js'
 
 interface VerifiedPhoto {
   key: string
@@ -49,6 +56,7 @@ export class ReviewsService {
     @InjectRepository(Product) private readonly products: Repository<Product>,
     private readonly storage: ObjectStorage,
     private readonly presenter: ReviewPresenter,
+    private readonly events: EventEmitter2,
   ) {}
 
   // ---- Cliente ----
@@ -104,6 +112,11 @@ export class ReviewsService {
       if (isUniqueViolation(error, 'uq_review_order')) throw ReviewsErrors.alreadyReviewed()
       throw error
     }
+    // D-26: aviso al restaurante, después del commit.
+    this.events.emit(
+      REVIEW_EVENTS.created,
+      new ReviewCreatedEvent(reviewId, orderId, order!.restaurantId, dto.foodRating),
+    )
     return this.presenter.toOwn(await this.findWithOrder(reviewId))
   }
 
@@ -190,13 +203,26 @@ export class ReviewsService {
         problems.push({ index, reason: 'ALREADY_USED' })
         continue
       }
-      const check = checkStoredPhoto(expected, await this.stat(key))
+      const stored = await this.stat(key)
+      let check = checkStoredPhoto(expected, stored)
+      if (check.ok) check = checkStoredPhoto(expected, stored, await this.signature(key))
       if (check.ok)
         verified.push({ key, contentType: check.contentType, sizeBytes: check.sizeBytes })
       else problems.push({ index, reason: check.reason })
     }
     if (problems.length) throw ReviewsErrors.invalidPhotos(problems)
     return verified
+  }
+
+  /** Tipo real por los primeros bytes (null = no es JPG, PNG ni WebP, o ya no existe). */
+  private async signature(key: string): Promise<ImageSignature | null> {
+    try {
+      const head = await this.storage.readPrefix(key, IMAGE_SIGNATURE_BYTES)
+      return head ? detectImageType(head) : null
+    } catch (error) {
+      if (error instanceof StorageUnavailableError) throw ReviewsErrors.storageUnavailable()
+      throw error
+    }
   }
 
   private async stat(key: string) {
