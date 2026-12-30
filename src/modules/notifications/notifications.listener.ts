@@ -16,6 +16,7 @@ import {
   CourierUnassignedEvent,
   DELIVERY_EVENTS,
   DeliveryFailedEvent,
+  ChatMessageSentEvent,
   DeliveryNeedsCourierEvent,
 } from '../logistics/events/delivery-events.js'
 import { ACTIVE_ORDER_STATUSES, CustomerOrder } from '../ordering/entities/customer-order.entity.js'
@@ -206,6 +207,17 @@ export class NotificationsListener {
           : (await this.assignedCourier(order.id))?.userId
       if (!userId) return []
       return [{ userId, orderId: order.id, message: Messages.payoutPaid(order.orderNumber) }]
+    })
+  }
+
+  /** Chat del pedido: un aviso por mensaje al otro participante (el límite por minuto lo acota). */
+  @OnEvent(DELIVERY_EVENTS.chatMessage)
+  onChatMessage(event: ChatMessageSentEvent): Promise<void> {
+    return this.safely(DELIVERY_EVENTS.chatMessage, event.orderId, async () => {
+      const orderNumber = await this.orderNumber(event.orderId)
+      if (!orderNumber) return []
+      const message = Messages.chatMessage(orderNumber, event.authorRole, event.quickReplyText)
+      return [{ userId: event.recipientUserId, orderId: event.orderId, message }]
     })
   }
 

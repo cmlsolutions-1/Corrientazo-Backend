@@ -30,6 +30,11 @@ const created = (courierId: string | null): CreatedOrder => ({
     latitude: '4.5',
     longitude: '-75.6',
     distanceKm: 2.345,
+    housingType: 'COMPLEX',
+    complexName: 'Los Robles',
+    tower: '3',
+    apartment: '502',
+    gateInstructions: null,
   },
 })
 

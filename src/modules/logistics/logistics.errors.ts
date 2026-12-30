@@ -132,4 +132,31 @@ export const LogisticsErrors = {
       HttpStatus.NOT_FOUND,
     ),
   failureAlreadyResolved: () => conflict('DELIVERY_FAILURE_RESOLVED', 'Este caso ya fue resuelto.'),
+  chatNotOpen: () =>
+    conflict(
+      'CHAT_NOT_OPEN',
+      'El chat y la llamada se habilitan cuando el domiciliario recoge el pedido.',
+    ),
+  chatClosed: () =>
+    conflict('CHAT_CLOSED', 'El pedido terminó: la conversación quedó en solo lectura.'),
+  chatAdminNotAllowed: () =>
+    new DomainException(
+      'CHAT_NOT_AVAILABLE',
+      'Solo se puede consultar el chat de un pedido con una novedad o una entrega no completada.',
+      HttpStatus.FORBIDDEN,
+    ),
+  quickReplyNotAllowed: () =>
+    new DomainException(
+      'QUICK_REPLY_NOT_ALLOWED',
+      'Ese mensaje rápido no está disponible para tu rol.',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      [{ field: 'quickReply', messages: ['Ese mensaje rápido no está disponible para tu rol.'] }],
+    ),
+  chatMessageRequired: () =>
+    new DomainException(
+      'VALIDATION_ERROR',
+      'Los datos enviados no son válidos.',
+      HttpStatus.BAD_REQUEST,
+      [{ field: 'text', messages: ['Escribe un mensaje o elige un mensaje rápido (solo uno).'] }],
+    ),
 }

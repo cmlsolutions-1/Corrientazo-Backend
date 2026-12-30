@@ -205,6 +205,17 @@ Cada decisión tiene el formato contexto → decisión → alternativas descarta
   dato personal sensible sin uso. Si el volumen de actualizaciones crece, la posición puede moverse
   a Redis sin cambiar el contrato de la API.
 
+## ADR-27 · Chat del pedido por sondeo, en la base de datos
+- **Decisión (Fase 11, bloque B):** `order_chat_message` (solo inserción, id `bigserial` como cursor),
+  `order_chat_read` (marca de lectura por participante) y `delivery_call_attempt`. La ventana
+  (recogida → cierre), quién participa (el cliente y el domiciliario asignado **ahora**) y el solo
+  lectura se calculan con `delivery` y el estado del pedido: no se copian al chat. El cliente lo lee
+  por sondeo (`?after=`), sin WebSocket.
+- **Por qué:** el volumen es bajo (minutos por pedido) y el sondeo reutiliza la autenticación y los
+  guards de siempre. Si hace falta inmediatez, SSE sobre el mismo cursor no cambia el modelo.
+- **Descartado:** marcar `read_at` en el mensaje (rompería el solo inserción); guardar solo el
+  código del mensaje rápido (si cambia el texto, la conversación pasada debe verse igual).
+
 ## ADR-26 · Lo que deliberadamente no se modeló
 | Elemento | Motivo |
 |---|---|

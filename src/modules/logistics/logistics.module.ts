@@ -13,9 +13,19 @@ import { DeliveryFailuresService } from './admin/delivery-failures.service.js'
 import { CourierDeliveriesService } from './courier/courier-deliveries.service.js'
 import { CourierProfileService } from './courier/courier-profile.service.js'
 import { CourierController } from './courier/courier.controller.js'
+import { ChatRateLimiter } from './chat/chat-rate-limiter.js'
+import {
+  AdminChatController,
+  CourierChatController,
+  CustomerChatController,
+} from './chat/chat.controllers.js'
+import { OrderChatService } from './chat/order-chat.service.js'
 import { DeliveryLifecycleHooks } from './delivery-lifecycle.hooks.js'
 import { DispatchService } from './dispatch/dispatch.service.js'
 import { DeliveryAssignmentRejection } from './entities/assignment-rejection.entity.js'
+import { DeliveryCallAttempt } from './entities/delivery-call-attempt.entity.js'
+import { OrderChatMessage } from './entities/order-chat-message.entity.js'
+import { OrderChatRead } from './entities/order-chat-read.entity.js'
 import { CourierCompany } from './entities/courier-company.entity.js'
 import { CourierIncident } from './entities/courier-incident.entity.js'
 import { Courier } from './entities/courier.entity.js'
@@ -38,6 +48,9 @@ import { TrackingService } from './tracking/tracking.service.js'
       CourierIncident,
       Delivery,
       DeliveryAssignmentRejection,
+      DeliveryCallAttempt,
+      OrderChatMessage,
+      OrderChatRead,
       CustomerOrder,
       AppUser,
       City,
@@ -46,7 +59,14 @@ import { TrackingService } from './tracking/tracking.service.js'
     FinanceModule,
     IdentityModule,
   ],
-  controllers: [CourierController, TrackingController, AdminLogisticsController],
+  controllers: [
+    CourierController,
+    CourierChatController,
+    TrackingController,
+    CustomerChatController,
+    AdminLogisticsController,
+    AdminChatController,
+  ],
   providers: [
     DispatchService,
     DeliveryLifecycleHooks,
@@ -57,6 +77,8 @@ import { TrackingService } from './tracking/tracking.service.js'
     CourierAssignmentService,
     DeliveryFailuresService,
     DeliveryEventsLogListener,
+    OrderChatService,
+    ChatRateLimiter,
   ],
   exports: [DispatchService, DeliveryLifecycleHooks],
 })

@@ -1011,7 +1011,17 @@ describe('Logística (e2e)', () => {
     const customer = (await customerDetail(created.id, 'laura')) as unknown as {
       destination: Record<string, unknown>
     }
-    expect(customer.destination).toEqual({ ...text, latitude: '4.538900', longitude: '-75.672500' })
+    // Sin detalle de vivienda: los campos opcionales van en null (bloque B).
+    expect(customer.destination).toEqual({
+      ...text,
+      housingType: null,
+      complexName: null,
+      tower: null,
+      apartment: null,
+      gateInstructions: null,
+      latitude: '4.538900',
+      longitude: '-75.672500',
+    })
     const restaurant = (await restaurantDetail(created.id)) as unknown as {
       destination: Record<string, unknown>
     }

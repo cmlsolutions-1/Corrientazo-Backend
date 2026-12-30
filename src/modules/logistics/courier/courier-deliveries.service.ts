@@ -29,6 +29,7 @@ import { matchesQr, newQrToken, type QrStage } from '../qr/order-qr.js'
 import { CourierAssignmentService } from '../admin/courier-assignment.service.js'
 import { DeliveryAssignmentRejection } from '../entities/assignment-rejection.entity.js'
 import { CourierProfileService } from './courier-profile.service.js'
+import { chatWindow } from '../chat/chat-rules.js'
 import { COURIER_DELIVERY_RELATIONS, toCourierDeliveryDto } from './courier.mapper.js'
 
 const HISTORY_STATUSES = ['DELIVERED', 'NOT_RECEIVED'] as const satisfies readonly OrderStatus[]
@@ -88,9 +89,13 @@ export class CourierDeliveriesService {
     }
   }
 
+  /**
+   * Un servicio de la ruta. El teléfono del cliente solo sale aquí y solo mientras el pedido va en
+   * camino (la misma ventana del chat): nunca en la lista ni en el historial.
+   */
   async detail(userId: string, orderId: string): Promise<CourierDeliveryDto> {
     const courier = await this.profiles.courierOf(userId)
-    return this.load(courier, orderId)
+    return this.load(courier, orderId, true)
   }
 
   /** ASSIGNED → ACCEPTED. Después de aceptar ya no se rechaza: se reporta una novedad (D-5). */
@@ -327,16 +332,30 @@ export class CourierDeliveriesService {
     for (const event of change.deferred) this.events.emit(event.name, event.payload)
   }
 
-  private async load(courier: Courier, orderId: string): Promise<CourierDeliveryDto> {
+  private async load(
+    courier: Courier,
+    orderId: string,
+    withPhone = false,
+  ): Promise<CourierDeliveryDto> {
     const delivery = await this.deliveries.findOne({
       where: { orderId, courierId: courier.id },
       relations: COURIER_DELIVERY_RELATIONS,
     })
     if (!delivery) throw LogisticsErrors.deliveryNotFound()
     const names = await this.customerNames([delivery.order!.customerId])
+    const open = withPhone && chatWindow(delivery.order!.status, delivery.pickedUpAt) === 'OPEN'
+    const phone = open
+      ? ((
+          await this.users.findOne({
+            select: { id: true, phone: true },
+            where: { id: delivery.order!.customerId },
+          })
+        )?.phone ?? null)
+      : null
     return toCourierDeliveryDto(
       delivery as Delivery & { order: CustomerOrder },
       names.get(delivery.order!.customerId),
+      phone,
     )
   }
 

@@ -14,6 +14,7 @@ import {
 import { AppUser } from '../../identity/entities/app-user.entity.js'
 import { CustomerOrder } from '../../ordering/entities/customer-order.entity.js'
 import { City } from '../../territory/entities/city.entity.js'
+import { HOUSING_CHECK, type HousingType } from '../../customer-account/housing.js'
 import { Courier } from './courier.entity.js'
 
 export const ASSIGNMENT_STATUSES = ['UNASSIGNED', 'ASSIGNED', 'ACCEPTED'] as const
@@ -38,6 +39,7 @@ const QR = `'^[0-9a-f]{40}$'`
  * `pickup_qr_token` y el cliente `delivery_qr_token`; ninguno sale a otro rol.
  */
 @Entity({ name: 'delivery' })
+@Check('ck_delivery_housing_type', HOUSING_CHECK)
 @Check(
   'ck_delivery_assignment_status',
   `assignment_status IN ('UNASSIGNED', 'ASSIGNED', 'ACCEPTED')`,
@@ -153,6 +155,22 @@ export class Delivery {
 
   @Column({ type: 'numeric', precision: 9, scale: 6, nullable: true })
   longitude: string | null
+
+  /** Detalle de vivienda (opcional): tipo, conjunto, torre, apartamento y portería. */
+  @Column({ type: 'varchar', length: 12, nullable: true })
+  housingType: HousingType | null
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  complexName: string | null
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  tower: string | null
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  apartment: string | null
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  gateInstructions: string | null
 
   @Column({ type: 'numeric', precision: 6, scale: 2 })
   distanceKm: string

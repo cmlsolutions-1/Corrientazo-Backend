@@ -84,13 +84,29 @@ async function seedUsers(manager: EntityManager, hashPassword: PasswordHasher): 
   const existingEmails = new Set(existing.map((row) => row.email.toLowerCase()))
   let inserted = 0
   for (const user of demoUsers) {
-    if (existingEmails.has(user.email.toLowerCase())) continue
+    if (existingEmails.has(user.email.toLowerCase())) {
+      // Bases sembradas antes del bloque B: el cliente de demostración recibe su teléfono una vez.
+      if (user.phone) {
+        await manager.query('UPDATE app_user SET phone = $2 WHERE email = $1 AND phone IS NULL', [
+          user.email,
+          user.phone,
+        ])
+      }
+      continue
+    }
     inserted += await insertReturningCount(
       manager,
-      `INSERT INTO app_user (id, email, password_hash, full_name, role)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO app_user (id, email, password_hash, full_name, role, phone)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT DO NOTHING RETURNING id`,
-      [demoId(user.key), user.email, await hashPassword(DEMO_PASSWORD), user.fullName, user.role],
+      [
+        demoId(user.key),
+        user.email,
+        await hashPassword(DEMO_PASSWORD),
+        user.fullName,
+        user.role,
+        user.phone ?? null,
+      ],
     )
   }
   return inserted

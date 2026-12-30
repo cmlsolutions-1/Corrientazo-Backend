@@ -41,6 +41,13 @@ export const OrderingErrors = {
     ),
   checkoutNotFound: () =>
     new DomainException('CHECKOUT_NOT_FOUND', 'Compra no encontrada.', HttpStatus.NOT_FOUND),
+  phoneRequired: () =>
+    new DomainException(
+      'PHONE_REQUIRED',
+      'Agrega tu número de celular en tu perfil antes de comprar: el domiciliario lo usa para contactarte durante la entrega.',
+      HttpStatus.UNPROCESSABLE_ENTITY,
+      [{ field: 'phone', messages: ['Agrega tu número de celular en tu perfil.'] }],
+    ),
   orderNotFound: () =>
     new DomainException('ORDER_NOT_FOUND', 'Pedido no encontrado.', HttpStatus.NOT_FOUND),
   invalidTransition: (message: string) =>

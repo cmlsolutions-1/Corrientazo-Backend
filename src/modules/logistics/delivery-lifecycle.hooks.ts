@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { housingOf } from '../customer-account/housing.js'
 import type { EntityManager } from 'typeorm'
 import { OrderEvent } from '../ordering/entities/order-event.entity.js'
 import {
@@ -44,6 +45,7 @@ export class DeliveryLifecycleHooks extends OrderLifecycleHooks {
         addressLine: destination.addressLine,
         sector: destination.sector,
         reference: destination.reference,
+        ...housingOf(destination),
         latitude: destination.latitude,
         longitude: destination.longitude,
         distanceKm: destination.distanceKm.toFixed(2),

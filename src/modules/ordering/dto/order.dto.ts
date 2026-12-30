@@ -1,4 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { ApiProperty, ApiPropertyOptional, IntersectionType } from '@nestjs/swagger'
+import { HousingDetailsDto } from '../../customer-account/dto/housing.dto.js'
 import { Transform } from 'class-transformer'
 import { IsIn, IsOptional, IsString, MaxLength } from 'class-validator'
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
@@ -117,8 +118,14 @@ export class OrderDestinationDto {
   @ApiProperty({ example: 'Portón verde', description: 'Vacío si no hay' }) reference: string
 }
 
-/** El cliente también ve las coordenadas de su destino. */
-export class CustomerOrderDestinationDto extends OrderDestinationDto {
+/**
+ * El cliente también ve las coordenadas y el detalle de vivienda de su destino (el restaurante
+ * no: solo el texto, D-32).
+ */
+export class CustomerOrderDestinationDto extends IntersectionType(
+  OrderDestinationDto,
+  HousingDetailsDto,
+) {
   @ApiProperty({ type: String, nullable: true, example: '4.533889' }) latitude: string | null
   @ApiProperty({ type: String, nullable: true, example: '-75.681111' }) longitude: string | null
 }

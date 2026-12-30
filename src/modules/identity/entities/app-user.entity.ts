@@ -1,3 +1,4 @@
+import { CO_PHONE_PATTERN } from '../../../common/contact/phone.js'
 import {
   Check,
   Column,
@@ -19,6 +20,7 @@ export type UserRole = (typeof USER_ROLES)[number]
 @Check('ck_app_user_role', `role IN ('CUSTOMER', 'RESTAURANT', 'COURIER', 'SUPERADMIN')`)
 @Check('ck_app_user_full_name', 'char_length(btrim(full_name)) >= 3')
 // Solo los clientes pueden existir sin contraseña (ingreso exclusivo con Google).
+@Check('ck_app_user_phone', `phone IS NULL OR phone ~ '${CO_PHONE_PATTERN}'`)
 @Check('ck_app_user_credentials', `password_hash IS NOT NULL OR role = 'CUSTOMER'`)
 export class AppUser {
   @PrimaryGeneratedColumn('uuid', { primaryKeyConstraintName: 'app_user_pkey' })
@@ -39,6 +41,13 @@ export class AppUser {
 
   @Column({ type: 'varchar', length: 500, nullable: true })
   avatarUrl: string | null
+
+  /**
+   * Teléfono de contacto (10 dígitos). Obligatorio para comprar: el domiciliario asignado lo ve
+   * mientras lleva el pedido (Fase 11, bloque B). Puede faltar en cuentas creadas con Google.
+   */
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  phone: string | null
 
   @Column({ type: 'boolean', default: true })
   active: boolean

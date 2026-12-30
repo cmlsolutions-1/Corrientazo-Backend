@@ -4,6 +4,7 @@ export const DELIVERY_EVENTS = {
   courierUnassigned: 'delivery.courier-unassigned',
   failed: 'delivery.failed',
   needsCourier: 'delivery.needs-courier',
+  chatMessage: 'delivery.chat-message',
 } as const
 
 export type AssignmentSource = 'AUTO' | 'ADMIN'
@@ -45,5 +46,17 @@ export class DeliveryFailedEvent {
     readonly customerId: string,
     readonly restaurantId: string,
     readonly reason: string,
+  ) {}
+}
+
+/** Mensaje nuevo en el chat del pedido (aviso al otro participante). */
+export class ChatMessageSentEvent {
+  constructor(
+    readonly orderId: string,
+    readonly messageId: string,
+    readonly recipientUserId: string,
+    readonly authorRole: 'CUSTOMER' | 'COURIER',
+    /** Texto del mensaje rápido; null si es texto libre (no va en el aviso). */
+    readonly quickReplyText: string | null,
   ) {}
 }

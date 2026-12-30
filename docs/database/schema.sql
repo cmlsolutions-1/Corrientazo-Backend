@@ -56,6 +56,9 @@ CREATE TABLE app_user (
   full_name      varchar(120)  NOT NULL,
   role           varchar(20)   NOT NULL,
   avatar_url     varchar(500),
+  -- Teléfono de contacto (10 dígitos). Obligatorio para comprar; el domiciliario asignado lo ve
+  -- solo mientras lleva el pedido (Fase 11, bloque B). Las cuentas de Google pueden no tenerlo.
+  phone          varchar(10),
   active         boolean       NOT NULL DEFAULT true,
   last_login_at  timestamptz,
   created_at     timestamptz   NOT NULL DEFAULT now(),
@@ -64,6 +67,7 @@ CREATE TABLE app_user (
   CONSTRAINT uq_app_user_id_role    UNIQUE (id, role),          -- destino de FKs compuestas por rol
   CONSTRAINT ck_app_user_role       CHECK (role IN ('CUSTOMER', 'RESTAURANT', 'COURIER', 'SUPERADMIN')),
   CONSTRAINT ck_app_user_full_name  CHECK (char_length(btrim(full_name)) >= 3),
+  CONSTRAINT ck_app_user_phone      CHECK (phone IS NULL OR phone ~ '^(3[0-9]{9}|60[1-8][0-9]{7})$'),
   -- Solo los clientes pueden existir sin contraseña (ingreso exclusivo con Google).
   CONSTRAINT ck_app_user_credentials CHECK (password_hash IS NOT NULL OR role = 'CUSTOMER')
 );
@@ -296,10 +300,18 @@ CREATE TABLE customer_address (
   reference     varchar(300)  NOT NULL DEFAULT '',
   latitude      numeric(9,6),
   longitude     numeric(9,6),
+  -- Detalle de vivienda (opcional, Fase 11 bloque B).
+  housing_type       varchar(12),
+  complex_name       varchar(120),
+  tower              varchar(30),
+  apartment          varchar(30),
+  gate_instructions  varchar(300),
   is_default    boolean       NOT NULL DEFAULT false,
   created_at    timestamptz   NOT NULL DEFAULT now(),
   updated_at    timestamptz   NOT NULL DEFAULT now(),
   CONSTRAINT ck_customer_address_coords CHECK ((latitude IS NULL) = (longitude IS NULL)),
+  CONSTRAINT ck_customer_address_housing_type CHECK (housing_type IS NULL
+    OR housing_type IN ('HOUSE', 'APARTMENT', 'COMPLEX', 'OFFICE')),
   CONSTRAINT ck_customer_address_text   CHECK (char_length(btrim(label)) > 0
                                            AND char_length(btrim(sector)) > 0
                                            AND char_length(btrim(address_line)) > 0)
@@ -683,6 +695,12 @@ CREATE TABLE delivery (
   reference                    varchar(300)   NOT NULL DEFAULT '',
   latitude                     numeric(9,6),
   longitude                    numeric(9,6),
+  -- Copia del detalle de vivienda de la dirección (la ven el cliente y el domiciliario).
+  housing_type                 varchar(12),
+  complex_name                 varchar(120),
+  tower                        varchar(30),
+  apartment                    varchar(30),
+  gate_instructions            varchar(300),
   distance_km                  numeric(6,2)   NOT NULL,
   failure_reason               varchar(20),
   failed_at                    timestamptz,
@@ -703,6 +721,8 @@ CREATE TABLE delivery (
   CONSTRAINT ck_delivery_reviewed          CHECK (reviewed_at IS NULL OR delivered_at IS NOT NULL),
   CONSTRAINT ck_delivery_reviewer          CHECK ((reviewed_at IS NULL) = (reviewed_by_user_id IS NULL)),
   CONSTRAINT ck_delivery_coords            CHECK ((latitude IS NULL) = (longitude IS NULL)),
+  CONSTRAINT ck_delivery_housing_type      CHECK (housing_type IS NULL
+    OR housing_type IN ('HOUSE', 'APARTMENT', 'COMPLEX', 'OFFICE')),
   CONSTRAINT ck_delivery_distance          CHECK (distance_km >= 0),
   CONSTRAINT ck_delivery_failure_reason    CHECK (failure_reason IS NULL OR failure_reason IN (
     'NO_RESPONSE', 'REFUSED', 'WRONG_ADDRESS', 'UNREACHABLE')),
@@ -727,6 +747,40 @@ CREATE TABLE delivery_assignment_rejection (
 );
 CREATE INDEX ix_delivery_assignment_rejection_order   ON delivery_assignment_rejection (order_id, rejected_at);
 CREATE INDEX ix_delivery_assignment_rejection_courier ON delivery_assignment_rejection (courier_id, rejected_at DESC);
+
+-- Contacto durante la entrega (Fase 11, bloque B; ADR-27). El chat se habilita al verificar la
+-- recogida y queda en solo lectura al cerrar el pedido; solo el cliente y el domiciliario asignado
+-- ahora. Mensajes de solo inserción; el id creciente sirve de cursor para el sondeo.
+CREATE TABLE order_chat_message (
+  id              bigserial     PRIMARY KEY,
+  order_id        uuid          NOT NULL REFERENCES customer_order (id),
+  author_user_id  uuid          NOT NULL REFERENCES app_user (id),
+  author_role     varchar(20)   NOT NULL,
+  quick_reply     varchar(30),             -- código del mensaje rápido; NULL = texto libre
+  body            varchar(500)  NOT NULL,  -- texto mostrado
+  created_at      timestamptz   NOT NULL DEFAULT now(),
+  CONSTRAINT ck_order_chat_message_role CHECK (author_role IN ('CUSTOMER', 'COURIER')),
+  CONSTRAINT ck_order_chat_message_body CHECK (char_length(btrim(body)) >= 1)
+);
+CREATE INDEX ix_order_chat_message_order ON order_chat_message (order_id, id);
+
+-- Hasta qué mensaje leyó cada participante (no leídos = del otro con id mayor).
+CREATE TABLE order_chat_read (
+  order_id              uuid         NOT NULL REFERENCES customer_order (id),
+  user_id               uuid         NOT NULL REFERENCES app_user (id),
+  last_read_message_id  bigint       NOT NULL,
+  updated_at            timestamptz  NOT NULL DEFAULT now(),
+  PRIMARY KEY (order_id, user_id)
+);
+
+-- "Llamar al cliente": constancia de quién y cuándo (la usará el caso de entrega fallida, bloque C).
+CREATE TABLE delivery_call_attempt (
+  id            uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_id      uuid         NOT NULL REFERENCES delivery (order_id),
+  courier_id    uuid         NOT NULL REFERENCES courier (id),
+  attempted_at  timestamptz  NOT NULL DEFAULT now()
+);
+CREATE INDEX ix_delivery_call_attempt_order ON delivery_call_attempt (order_id, attempted_at);
 
 -- =============================================================================
 -- 9. PAGOS
@@ -966,6 +1020,12 @@ CREATE TRIGGER trg_commission_rule_immutable
   FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
 CREATE TRIGGER trg_delivery_assignment_rejection_immutable
   BEFORE UPDATE OR DELETE ON delivery_assignment_rejection
+  FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
+CREATE TRIGGER trg_order_chat_message_immutable
+  BEFORE UPDATE OR DELETE ON order_chat_message
+  FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
+CREATE TRIGGER trg_delivery_call_attempt_immutable
+  BEFORE UPDATE OR DELETE ON delivery_call_attempt
   FOR EACH ROW EXECUTE FUNCTION fn_forbid_mutation();
 
 -- updated_at automático en toda tabla base que tenga esa columna.

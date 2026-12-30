@@ -8,6 +8,13 @@ export class UserResponseDto {
   @ApiProperty() fullName: string
   @ApiProperty({ enum: USER_ROLES }) role: UserRole
   @ApiProperty({ type: String, nullable: true }) avatarUrl: string | null
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '3001234567',
+    description: 'Obligatorio para comprar (PHONE_REQUIRED si falta)',
+  })
+  phone: string | null
   @ApiProperty() active: boolean
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) lastLoginAt: string | null
   @ApiProperty({ format: 'date-time' }) createdAt: string
@@ -19,6 +26,7 @@ export class UserResponseDto {
       fullName: user.fullName,
       role: user.role,
       avatarUrl: user.avatarUrl,
+      phone: user.phone,
       active: user.active,
       lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
       createdAt: user.createdAt.toISOString(),

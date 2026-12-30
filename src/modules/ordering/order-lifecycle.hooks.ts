@@ -1,8 +1,9 @@
 import type { EntityManager } from 'typeorm'
+import type { HousingDetails } from '../customer-account/housing.js'
 import type { OrderStatus } from './entities/customer-order.entity.js'
 
 /** Destino copiado del checkout: lo que guarda `delivery` (schema.sql §8). */
-export interface OrderDestination {
+export interface OrderDestination extends HousingDetails {
   cityId: string
   addressLabel: string
   addressLine: string

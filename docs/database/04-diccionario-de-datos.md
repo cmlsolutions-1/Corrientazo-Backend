@@ -30,6 +30,7 @@ se repiten en cada tabla. Los nombres de las restricciones están en [`schema.sq
 | full_name | varchar(120) | | | Nombre completo, ≥ 3 caracteres | [C] |
 | role | varchar(20) | | | CUSTOMER, RESTAURANT, COURIER, SUPERADMIN | [C] |
 | avatar_url | varchar(500) | ✓ | | Foto (de Google) | [C] |
+| phone | varchar(10) | ✓ | | Celular o fijo colombiano (10 dígitos, `ck_app_user_phone`). Obligatorio para comprar (422 `PHONE_REQUIRED`); el domiciliario asignado lo ve solo mientras lleva el pedido | [D] Fase 11 B |
 | active | boolean | | true | Las cuentas inactivas no inician sesión | [C] |
 | last_login_at | timestamptz | ✓ | | Último inicio de sesión | [I] auditoría |
 
@@ -191,6 +192,9 @@ se repiten en cada tabla. Los nombres de las restricciones están en [`schema.sq
 | address_line | varchar(200) | | | Dirección completa | [C] `address` |
 | reference | varchar(300) | | '' | Indicaciones | [C] |
 | latitude / longitude | numeric(9,6) | ✓ | | Ambas o ninguna | [C] |
+| housing_type | varchar(12) | ✓ | | HOUSE, APARTMENT, COMPLEX, OFFICE | [D] Fase 11 B |
+| complex_name / tower / apartment | varchar(120/30/30) | ✓ | | Conjunto, torre y apartamento | [D] Fase 11 B |
+| gate_instructions | varchar(300) | ✓ | | Indicaciones para portería | [D] Fase 11 B |
 | is_default | boolean | | false | Dirección principal (máximo una por usuario) | [C] "Principal" = primera |
 
 ### `saved_payment_method`: tarjeta enmascarada o tokenizada [C]
@@ -412,10 +416,37 @@ se repiten en cada tabla. Los nombres de las restricciones están en [`schema.sq
 | address_label, address_line, sector, reference | varchar | | | Copia de la dirección elegida o manual | [C] `addressSnapshot` |
 | latitude / longitude | numeric(9,6) | ✓ | | Destino en el mapa | [C] |
 | distance_km | numeric(6,2) | | | Distancia restaurante → destino (≥ 0) | [C] |
+| housing_type, complex_name, tower, apartment, gate_instructions | varchar | ✓ | | Copia del detalle de vivienda (cliente y domiciliario; el restaurante no) | [D] Fase 11 B |
 | failure_reason | varchar(20) | ✓ | | NO_RESPONSE, REFUSED, WRONG_ADDRESS, UNREACHABLE | [C] |
 | failed_at | timestamptz | ✓ | | Momento del NO_RECIBIDO | [C] |
 | failure_resolution_note | varchar(1000) | ✓ | | Resolución del caso | [D] decisión 9 |
 | failure_resolved_at / failure_resolved_by_user_id | timestamptz / uuid | ✓ | | Cierre del caso (ambos o ninguno) | [D] decisión 9 |
+
+### `order_chat_message`: mensaje del chat del pedido (solo inserción) [D] Fase 11 B
+| Columna | Tipo | N | Defecto | Descripción | Origen |
+|---|---|---|---|---|---|
+| id | bigserial | | | PK creciente; cursor `?after=` | [I] |
+| order_id | uuid | | | FK → customer_order | [D] |
+| author_user_id | uuid | | | FK → app_user | [D] |
+| author_role | varchar(20) | | | CUSTOMER o COURIER | [D] |
+| quick_reply | varchar(30) | ✓ | | Código del mensaje rápido; NULL = texto libre | [D] |
+| body | varchar(500) | | | Texto mostrado | [D] |
+| created_at | timestamptz | | now() | | [D] |
+
+### `order_chat_read`: último mensaje leído por participante [D] Fase 11 B
+| Columna | Tipo | N | Defecto | Descripción | Origen |
+|---|---|---|---|---|---|
+| order_id, user_id | uuid | | | PK compuesta; FK → customer_order y app_user | [D] |
+| last_read_message_id | bigint | | | Nunca retrocede (`GREATEST`) | [D] |
+| updated_at | timestamptz | | now() | | [I] |
+
+### `delivery_call_attempt`: intento de llamada del domiciliario (solo inserción) [D] Fase 11 B
+| Columna | Tipo | N | Defecto | Descripción | Origen |
+|---|---|---|---|---|---|
+| id | uuid | | gen_random_uuid() | PK | [I] |
+| order_id | uuid | | | FK → delivery | [D] |
+| courier_id | uuid | | | FK → courier | [D] |
+| attempted_at | timestamptz | | now() | Al tocar "Llamar al cliente" (no registra si contestó) | [D] |
 
 ### `delivery_assignment_rejection`: rechazo de una asignación (solo inserción) [D] D-5
 | Columna | Tipo | N | Defecto | Descripción | Origen |

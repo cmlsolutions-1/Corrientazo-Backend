@@ -32,14 +32,16 @@ export interface DemoUser {
   email: string
   fullName: string
   role: UserRole
+  /** Teléfono de contacto: los clientes lo necesitan para comprar (Fase 11, bloque B). */
+  phone?: string
 }
 
 // prettier-ignore
 export const demoUsers: DemoUser[] = [
-  { key: 'u-client', email: 'cliente@corrientazo.demo', fullName: 'Camila Ramírez', role: 'CUSTOMER' },
-  { key: 'u-client2', email: 'laura@corrientazo.demo', fullName: 'Laura Gómez', role: 'CUSTOMER' },
-  { key: 'u-client3', email: 'mariana@corrientazo.demo', fullName: 'Mariana Torres', role: 'CUSTOMER' },
-  { key: 'u-client4', email: 'juan.c@corrientazo.demo', fullName: 'Juan Camilo', role: 'CUSTOMER' },
+  { key: 'u-client', email: 'cliente@corrientazo.demo', fullName: 'Camila Ramírez', role: 'CUSTOMER', phone: '3100000001' },
+  { key: 'u-client2', email: 'laura@corrientazo.demo', fullName: 'Laura Gómez', role: 'CUSTOMER', phone: '3100000002' },
+  { key: 'u-client3', email: 'mariana@corrientazo.demo', fullName: 'Mariana Torres', role: 'CUSTOMER', phone: '3100000003' },
+  { key: 'u-client4', email: 'juan.c@corrientazo.demo', fullName: 'Juan Camilo', role: 'CUSTOMER', phone: '3100000004' },
   { key: 'u-rest1', email: 'restaurante@corrientazo.demo', fullName: 'María Quintero', role: 'RESTAURANT' },
   { key: 'u-rest2', email: 'restaurante2@corrientazo.demo', fullName: 'Luz Marina', role: 'RESTAURANT' },
   // Sin equivalente en el frontend: dueños de r3 a r6 (ver la nota del encabezado).

@@ -94,6 +94,9 @@ export const envSchema = z
     /** Solicitudes de recuperación de contraseña por correo + IP. */
     AUTH_RECOVERY_LIMIT: z.coerce.number().int().min(1).default(5),
     AUTH_RECOVERY_WINDOW: duration('15m'),
+    /** Mensajes del chat de un pedido por usuario en CHAT_MESSAGE_WINDOW (Fase 11, bloque B). */
+    CHAT_MESSAGE_LIMIT: z.coerce.number().int().min(1).default(15),
+    CHAT_MESSAGE_WINDOW: duration('1m'),
     /**
      * Secreto compartido con el intermediario de Next (`X-Proxy-Secret`). Solo con él la API toma
      * la IP del cliente de `X-Forwarded-For` aunque la petición no venga de TRUST_PROXY. Vacío =

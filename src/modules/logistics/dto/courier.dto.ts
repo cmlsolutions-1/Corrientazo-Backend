@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
+import { HousingDetailsDto } from '../../customer-account/dto/housing.dto.js'
 import { Transform } from 'class-transformer'
 import {
   IsBoolean,
@@ -35,6 +36,18 @@ export class NamedRefDto {
 /** Solo el nombre de la persona (cliente de la entrega). */
 export class PersonNameDto {
   @ApiProperty({ example: 'Camila Ramírez' }) name: string
+}
+
+export class DeliveryCustomerDto extends PersonNameDto {
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '3001234567',
+    description:
+      'Solo en GET /courier/me/deliveries/:orderId mientras el pedido va EN_CAMINO (botón ' +
+      '"Llamar al cliente"); null en listas, en el historial y fuera de esa ventana',
+  })
+  phone: string | null
 }
 
 export class CourierIncidentDto {
@@ -81,7 +94,7 @@ export class DeliveryRestaurantDto {
   @ApiProperty({ example: '-75.681100' }) longitude: string
 }
 
-export class DeliveryDestinationDto {
+export class DeliveryDestinationDto extends HousingDetailsDto {
   @ApiProperty({ example: 'Casa' }) label: string
   @ApiProperty() addressLine: string
   @ApiProperty() sector: string
@@ -99,7 +112,7 @@ export class CourierDeliveryDto {
   @ApiProperty({ enum: ASSIGNMENT_STATUSES }) assignmentStatus: AssignmentStatus
   @ApiProperty({ type: DeliveryRestaurantDto }) restaurant: DeliveryRestaurantDto
   @ApiProperty({ type: DeliveryDestinationDto }) destination: DeliveryDestinationDto
-  @ApiProperty({ type: PersonNameDto }) customer: PersonNameDto
+  @ApiProperty({ type: DeliveryCustomerDto }) customer: DeliveryCustomerDto
   @ApiProperty({ example: '2.35' }) distanceKm: string
   @ApiProperty({ example: 3 }) itemCount: number
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) scheduledFor: string | null

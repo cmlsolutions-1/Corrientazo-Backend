@@ -7,13 +7,25 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator'
+import {
+  CO_PHONE_PATTERN,
+  normalizeColombianPhone,
+  PHONE_MESSAGE,
+} from '../../../common/contact/phone.js'
 import { PageQueryDto } from '../../../common/pagination/page.dto.js'
 import { USER_ROLES, type UserRole } from '../entities/app-user.entity.js'
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value)
+/** "" → null; si no, el teléfono normalizado a 10 dígitos. */
+const phoneValue = ({ value }: { value: unknown }) => {
+  if (typeof value !== 'string') return value
+  return value.trim() === '' ? null : normalizeColombianPhone(value)
+}
 const normalizeEmail = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim().toLowerCase() : value
 
@@ -100,6 +112,20 @@ export class UpdateMeDto {
   @IsEmail({}, { message: EMAIL_MESSAGE })
   @MaxLength(254, { message: EMAIL_MESSAGE })
   email?: string
+
+  @ApiPropertyOptional({
+    type: String,
+    nullable: true,
+    example: '3001234567',
+    description:
+      'Celular o fijo colombiano (10 dígitos; se aceptan +57, espacios y guiones). Obligatorio ' +
+      'para comprar: se comparte con el domiciliario durante la entrega. null lo borra.',
+  })
+  @Transform(phoneValue)
+  @ValidateIf((dto: UpdateMeDto) => dto.phone !== undefined && dto.phone !== null)
+  @IsString({ message: PHONE_MESSAGE })
+  @Matches(new RegExp(CO_PHONE_PATTERN), { message: PHONE_MESSAGE })
+  phone?: string | null
 }
 
 export const INVITABLE_ROLES = ['RESTAURANT', 'COURIER'] as const satisfies readonly UserRole[]

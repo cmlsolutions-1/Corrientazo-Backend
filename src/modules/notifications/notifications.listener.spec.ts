@@ -8,6 +8,7 @@ import {
   CourierAssignedEvent,
   CourierUnassignedEvent,
   DeliveryFailedEvent,
+  ChatMessageSentEvent,
   DeliveryNeedsCourierEvent,
 } from '../logistics/events/delivery-events.js'
 import { CustomerOrder } from '../ordering/entities/customer-order.entity.js'
@@ -286,6 +287,24 @@ describe('NotificationsListener', () => {
         message:
           'Te asignamos automáticamente el pedido COR-1. Ya está listo: recógelo en Cocina de Doña María.',
       },
+    ])
+  })
+
+  it('mensaje de chat → el otro participante; el texto libre no va en el aviso', async () => {
+    const { listener, notify } = setup()
+    await listener.onChatMessage(new ChatMessageSentEvent('o1', '7', 'c1', 'COURIER', 'Ya llegué'))
+    await listener.onChatMessage(
+      new ChatMessageSentEvent('o1', '8', 'courier-user', 'CUSTOMER', null),
+    )
+    expect(allDrafts(notify)).toEqual([
+      [{ userId: 'c1', orderId: 'o1', message: 'COR-1: tu domiciliario escribió «Ya llegué».' }],
+      [
+        {
+          userId: 'courier-user',
+          orderId: 'o1',
+          message: 'COR-1: tienes un mensaje nuevo del cliente.',
+        },
+      ],
     ])
   })
 

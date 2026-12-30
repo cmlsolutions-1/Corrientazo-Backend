@@ -4,6 +4,7 @@ import { STATUS_LABEL } from '../../ordering/order-state-machine.js'
 import type { CourierDeliveryDto, CourierIncidentDto } from '../dto/courier.dto.js'
 import { type CourierIncident, INCIDENT_TYPE_LABEL } from '../entities/courier-incident.entity.js'
 import type { Delivery } from '../entities/delivery.entity.js'
+import { housingOf } from '../../customer-account/housing.js'
 
 const iso = (date: Date | null | undefined) => date?.toISOString() ?? null
 
@@ -27,6 +28,8 @@ export const COURIER_DELIVERY_RELATIONS = {
 export function toCourierDeliveryDto(
   delivery: Delivery & { order: CustomerOrder },
   customer: Pick<AppUser, 'fullName'> | undefined,
+  /** Solo el detalle con la ventana de contacto abierta (bloque B); si no, null. */
+  customerPhone: string | null = null,
 ): CourierDeliveryDto {
   const { order } = delivery
   const restaurant = order.restaurant!
@@ -48,10 +51,11 @@ export function toCourierDeliveryDto(
       addressLine: delivery.addressLine,
       sector: delivery.sector,
       reference: delivery.reference,
+      ...housingOf(delivery),
       latitude: delivery.latitude,
       longitude: delivery.longitude,
     },
-    customer: { name: customer?.fullName ?? '' },
+    customer: { name: customer?.fullName ?? '', phone: customerPhone },
     distanceKm: delivery.distanceKm,
     itemCount: (order.items ?? []).reduce((sum, item) => sum + item.quantity, 0),
     scheduledFor: iso(order.checkout?.requestedFor),

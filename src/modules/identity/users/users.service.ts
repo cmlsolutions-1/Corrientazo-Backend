@@ -60,11 +60,12 @@ export class UsersService {
     return UserResponseDto.from(user)
   }
 
-  /** Nombre y correo propios; la unicidad del correo la garantiza `uq_app_user_email`. */
+  /** Nombre, correo y teléfono propios; la unicidad del correo la garantiza `uq_app_user_email`. */
   async updateMe(userId: string, dto: UpdateMeDto): Promise<UserResponseDto> {
     const changes: Partial<AppUser> = {}
     if (dto.fullName !== undefined) changes.fullName = dto.fullName
     if (dto.email !== undefined) changes.email = dto.email
+    if (dto.phone !== undefined) changes.phone = dto.phone
     if (Object.keys(changes).length) {
       try {
         await this.dataSource.manager.update(AppUser, { id: userId }, changes)

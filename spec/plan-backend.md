@@ -476,23 +476,47 @@ depende del anterior o de algo externo.
   sin pago se cancelan a la hora; tipo de evento nuevo ASSIGNMENT_REJECTED (solo admin); motivo
   `INVALID_CONTENT` en `INVALID_REVIEW_PHOTO` e `INVALID_IMAGE`; campo `activeMealServices`.
 
-#### Bloque B · Contacto durante la entrega (D-4, punto 11) · pendiente
-- [ ] Chat por pedido cliente ↔ domiciliario asignado: se habilita al verificar la recogida y queda en
-      solo lectura al entregar, cancelar o cerrar como entrega fallida; el anterior pierde el acceso al
-      reasignar (regla en la API). Mensajes rápidos de cada rol y texto libre, sin archivos; autor y
-      fecha; aviso al destinatario; límite por minuto; el superadmin lo lee si hay un caso abierto.
-      Endpoints previstos: `GET/POST /orders/:id/chat/messages` (cliente),
-      `GET/POST /courier/me/deliveries/:id/chat/messages` y `GET /admin/orders/:id/chat/messages`.
-      Migración: tabla `order_chat_message` (solo inserción) y ADR nuevo.
-- [ ] Teléfono del cliente solo en el detalle del pedido activo del domiciliario asignado (entre la
-      recogida y el cierre), nunca en listas ni historial.
-- [ ] Teléfono obligatorio para comprar (422 en el checkout si no tiene) y aviso previo de que se
-      compartirá con el domiciliario (texto en el frontend).
-- [ ] Dirección: tipo de vivienda (casa, apartamento, conjunto, oficina), conjunto, torre,
-      apartamento e indicaciones para portería en `customer_address` y en la copia de `delivery`
-      (migración generada).
-- **Rompe el contrato:** checkout sin teléfono → 422; campos nuevos en direcciones y en el destino;
-  endpoints de chat nuevos.
+#### Bloque B · Contacto durante la entrega (punto 11) · **terminado**
+- [x] Chat por pedido cliente ↔ domiciliario asignado (ADR-27), por sondeo:
+      `GET/POST /orders/:orderId/chat/messages`, `GET …/chat/unread-count` y `POST …/chat/read`
+      (cliente); los mismos bajo `/courier/me/deliveries/:orderId/chat/…` (domiciliario) y
+      `GET /admin/orders/:orderId/chat/messages` (solo lectura).
+      - Ventana: se abre al verificar la recogida (EN_CAMINO); antes, 409 `CHAT_NOT_OPEN`. Al
+        entregar, no completar la entrega o cerrarse el pedido queda en solo lectura (escribir: 409
+        `CHAT_CLOSED`) para el cliente y el último domiciliario asignado.
+      - Solo el domiciliario asignado ahora: si se reasigna, el anterior recibe 404 (también al leer);
+        otro cliente 404; el restaurante 403 por rol.
+      - Mensajes rápidos con código fijo y texto en el servidor (5 del domiciliario, 3 del cliente) o
+        texto libre de hasta 500 caracteres; sin archivos. Guarda autor, rol y fecha.
+      - Aviso al otro participante por mensaje; lleva el texto solo si es un mensaje rápido.
+      - Límite por usuario y pedido: `CHAT_MESSAGE_LIMIT` (15) por `CHAT_MESSAGE_WINDOW` (1 min), 429
+        con `Retry-After`, en memoria.
+      - Admin (provisional hasta el bloque C): solo si hay `delivery.failed_at` o una novedad del
+        domiciliario asignado reportada entre la recogida y la entrega; si no, 403
+        `CHAT_NOT_AVAILABLE`.
+- [x] Llamada: `customer.phone` en `GET /courier/me/deliveries/:orderId` solo mientras el pedido va
+      EN_CAMINO (null en la lista, el historial y fuera de la ventana);
+      `POST /courier/me/deliveries/:orderId/call-attempts` registra quién y cuándo
+      (`delivery_call_attempt`) para el bloque C.
+- [x] Teléfono obligatorio para comprar: `app_user.phone` (perfil, no la dirección: es la persona a
+      quien se llama), editable en `PATCH /me` (se normaliza a 10 dígitos; celular `3…` o fijo
+      `60…`); el checkout sin teléfono es 422 `PHONE_REQUIRED`. El aviso de que se comparte lo
+      muestra el frontend.
+- [x] Dirección: `housingType` (HOUSE, APARTMENT, COMPLEX, OFFICE), `complexName`, `tower`,
+      `apartment` y `gateInstructions`, opcionales, en `customer_address` y en la copia de
+      `delivery`; los ven el cliente y el domiciliario (el restaurante, solo el texto como hoy).
+- Migraciones: `ContactDuringDelivery` (generada) y `ContactDuringDeliveryTriggers` (manual:
+  solo inserción de `order_chat_message` y `delivery_call_attempt`, `updated_at` de
+  `order_chat_read`). El seed da teléfono a los clientes de demostración (también a bases ya
+  sembradas).
+- **Cambios que rompen el contrato del frontend:**
+  1. `POST /checkouts` responde 422 `PHONE_REQUIRED` si el cliente no tiene teléfono.
+  2. `UserResponseDto` (`/me`, login, admin) trae `phone`; `PATCH /me` acepta `phone`.
+  3. `CourierDeliveryDto.customer` pasa de `{ name }` a `{ name, phone }` (phone null salvo en el
+     detalle en camino).
+  4. `AddressDto`, el destino del cliente (`GET /orders/:id`) y el del domiciliario traen los cinco
+     campos de vivienda (null si no hay).
+  5. Endpoints nuevos de chat y de intento de llamada; aviso nuevo por mensaje en `/notifications`.
 
 #### Bloque C · Entrega fallida completa (D-4) · pendiente (depende del bloque B)
 - [ ] Caso con estados ABIERTO, EN REVISIÓN, REEMBOLSO PENDIENTE y CERRADO; motivo, foto opcional,
@@ -576,7 +600,7 @@ estaba implementado; lo que sigue abierto queda "Pendiente" con la opción conse
 | ~~D-1~~ | **Decidido: repositorios separados** (`corrientazo-api` y el frontend en su propio repositorio) | 0 |
 | ~~D-2~~ | **Decidido: Wompi**, único medio de pago (D-15). Sigue pendiente elegir entre el widget y el checkout web; el backend sirve a los dos (`payment.session`). Sin verificar contra el sandbox: no hay llaves de prueba | 7 |
 | D-3 | ¿Distancia en línea recta o por ruta? **Pendiente; implementado provisionalmente:** línea recta (haversine) detrás de `DistanceService`; pasar a rutas solo cambia el adaptador | 4 |
-| D-4 | Entrega no completada. **Decidido (2026-12-30):** caso con estados ABIERTO, EN REVISIÓN, REEMBOLSO PENDIENTE y CERRADO, intentos de contacto previos, devolución al restaurante (sin volver al inventario), decisión del superadmin con causa y responsable, y reembolso por D-14. Si aprueba el reembolso, el pago al restaurante y al domiciliario lo maneja un encargado fuera del sistema con la información del caso. **Cambia:** todo lo anterior; **se implementa en la Fase 11, bloque C** (depende del chat). **Sigue implementado** lo provisional: no se mueve nada automáticamente y el admin cierra el caso con una nota. **Pendiente:** qué pasa con la liquidación si niega el reembolso (conservador: no queda liquidable automáticamente) | 6, 11 |
+| D-4 | Entrega no completada. **Decidido (2026-12-30):** caso con estados ABIERTO, EN REVISIÓN, REEMBOLSO PENDIENTE y CERRADO, intentos de contacto previos, devolución al restaurante (sin volver al inventario), decisión del superadmin con causa y responsable, y reembolso por D-14. Si aprueba el reembolso, el pago al restaurante y al domiciliario lo maneja un encargado fuera del sistema con la información del caso. **Cambia:** todo lo anterior; **se implementa en la Fase 11, bloque C**; el bloque B ya guarda los mensajes del chat y los intentos de llamada que el caso usará, y el admin puede leer el chat si hay un NO_RECIBIDO o una novedad. **Sigue implementado** lo provisional: no se mueve nada automáticamente y el admin cierra el caso con una nota. **Pendiente:** qué pasa con la liquidación si niega el reembolso (conservador: no queda liquidable automáticamente) | 6, 11 |
 | ~~D-5~~ | **Decidido (2026-12-30) e implementado:** el domiciliario rechaza antes de aceptar, con motivo; se reasigna automáticamente al siguiente disponible (mismas reglas del checkout), excluyendo a quien ya rechazó; sin nadie, queda sin asignar y se avisa al admin. Después de aceptar, reporta una novedad. **Cambia:** antes no podía rechazar. Código: `CourierDeliveriesService.reject` y `CourierAssignmentService.reassignAfterRejection` | 6, 11 |
 | ~~D-6~~ | **Resuelta: sí.** Al rechazar o cancelar se devuelve el stock una sola vez, se libera la entrega y se avisa al domiciliario asignado | 5 |
 | ~~D-7~~ | **Resuelta por el frontend:** la comisión se calcula antes del descuento y el descuento de plataforma sale de ella | 5 |
@@ -598,13 +622,13 @@ estaba implementado; lo que sigue abierto queda "Pendiente" con la opción conse
 | ~~D-23~~ | **Decidido (2026-12-30), sin cambios:** sin plazo para reseñar; una reseña por pedido que no se edita ni se borra | 8 |
 | ~~D-24~~ | **Decidido (2026-12-30), sin cambios:** en público, nombre e inicial del apellido | 8 |
 | ~~D-25~~ | **Decidido (2026-12-30), sin cambios:** el ciclo de reporte y moderación actual | 8 |
-| ~~D-26~~ | **Decidido (2026-12-30) e implementado:** además de los avisos actuales, el restaurante recibe uno por cada reseña nueva ("COR-x: recibiste una reseña nueva (comida: n de 5)."). **Cambia también por D-15/D-12/D-5/D-20:** pedido nuevo al aprobarse el pago; cancelación por pago vencido solo al cliente; sin candidato tras un rechazo y suspensiones con pedidos, a los superadmins; pedido listo (READY) → el domiciliario asignado, haya aceptado o no ("COR-x está listo. Ya puedes recogerlo en …"), y si se le asigna con el pedido ya listo, el aviso de asignación lo dice. Sin domiciliario, nadie más. El domiciliario no ve el estado del pago | 8, 11 |
+| ~~D-26~~ | **Decidido (2026-12-30) e implementado:** además de los avisos actuales, el restaurante recibe uno por cada reseña nueva ("COR-x: recibiste una reseña nueva (comida: n de 5)."). **Cambia también por D-15/D-12/D-5/D-20:** pedido nuevo al aprobarse el pago; cancelación por pago vencido solo al cliente; sin candidato tras un rechazo y suspensiones con pedidos, a los superadmins; pedido listo (READY) → el domiciliario asignado, haya aceptado o no ("COR-x está listo. Ya puedes recogerlo en …"), y si se le asigna con el pedido ya listo, el aviso de asignación lo dice. Sin domiciliario, nadie más. El domiciliario no ve el estado del pago. **Bloque B:** cada mensaje del chat avisa al otro participante ("COR-x: tu domiciliario escribió «Ya llegué»." con mensajes rápidos; "COR-x: tienes un mensaje nuevo del cliente." con texto libre, que no va en el aviso) | 8, 11 |
 | ~~D-27~~ | **Decidido (2026-12-30):** las fotos no se borran. **Cambia:** ahora se revisa el contenido real (firma JPG/PNG/WebP); si no coincide, `INVALID_CONTENT`. Código: `ReviewsService.verifyPhotos` y `detectImageType` | 8, 11 |
 | D-28 | ¿Cómo se limita el login detrás del intermediario de Next? **Pendiente; implementado provisionalmente:** IP real con `X-Proxy-Secret`, límites por IP y por correo + IP, en memoria (una instancia). Código: `LoginAttemptsService` y `clientIpMiddleware` | 9 |
 | ~~D-29~~ | **Decidido (2026-12-30) e implementado:** el orden de siempre, pero solo de los servicios que el restaurante tiene activos; la API publica `activeMealServices`. **Cambia:** antes salían los tres servicios. Código: `CustomMenuService.listPublic` y `RestaurantServicesRepository.activeFor` | 9, 11 |
 | ~~D-30~~ | **Decidido (2026-12-30), sin cambios:** lo que hoy edita el restaurante de su perfil; el slug no cambia | 9 |
 | ~~D-31~~ | **Decidido (2026-12-30):** las imágenes no se borran. **Cambia:** se revisa el contenido real al guardarlas (`INVALID_CONTENT`). Código: `RestaurantImagesService.assertUsable` | 9, 11 |
-| ~~D-32~~ | **Decidido (2026-12-30), sin cambios:** cliente y domiciliario con coordenadas; restaurante solo el texto. El teléfono para el domiciliario llega en la Fase 11, bloque B | 9 |
+| ~~D-32~~ | **Decidido (2026-12-30), sin cambios:** cliente y domiciliario con coordenadas; restaurante solo el texto. **Bloque B:** el detalle de vivienda lo ven el cliente y el domiciliario (el restaurante no), y el domiciliario ve el teléfono del cliente solo en el detalle mientras va en camino | 9, 11 |
 
 ## 10. Definición de terminado (por historia)
 

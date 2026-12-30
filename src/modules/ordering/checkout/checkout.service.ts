@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { AppUser } from '../../identity/entities/app-user.entity.js'
+import { housingOf } from '../../customer-account/housing.js'
 import { Injectable } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { InjectDataSource } from '@nestjs/typeorm'
@@ -81,6 +83,12 @@ export class CheckoutService {
         return { kind: 'replayed', checkoutId: existing.id }
       }
 
+      // Bloque B: el domiciliario debe poder llamar al cliente durante la entrega.
+      const customer = await manager.findOne(AppUser, {
+        select: { id: true, phone: true },
+        where: { id: userId },
+      })
+      if (!customer?.phone) throw OrderingErrors.phoneRequired()
       const paymentMethodCode = await this.paymentMethod(manager, dto.paymentMethodCode)
       const prepared = await this.quotes.prepare(userId, dto, now, manager)
       if (prepared.blockers.length) throw OrderingErrors.checkoutBlocked(prepared.blockers)
@@ -198,6 +206,7 @@ export class CheckoutService {
         addressLine: address.addressLine,
         sector: address.sector,
         reference: address.reference,
+        ...housingOf(address),
         latitude: address.latitude,
         longitude: address.longitude,
         distanceKm: group.distanceKm!,

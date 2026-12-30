@@ -1,3 +1,4 @@
+import { housingOf } from '../../customer-account/housing.js'
 import type { Delivery } from '../../logistics/entities/delivery.entity.js'
 import { qrPayload } from '../../logistics/qr/order-qr.js'
 import type {
@@ -100,6 +101,7 @@ export function toCustomerOrderDetail(
     destination: order.delivery
       ? {
           ...destinationOf(order.delivery),
+          ...housingOf(order.delivery),
           latitude: order.delivery.latitude,
           longitude: order.delivery.longitude,
         }

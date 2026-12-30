@@ -421,6 +421,39 @@ Un pedido de otro cliente o de otro restaurante responde **404**.
   `delivery.courier-unassigned` y `delivery.failed`. Un oyente los registra en el log y
   `NotificationsListener` crea los avisos (ver «Reseñas y notificaciones»).
 
+## Contacto durante la entrega (chat y llamada)
+
+| Endpoint                                                                           | Rol        | Qué hace                                                          |
+| ---------------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------- |
+| `GET /v1/orders/:orderId/chat/messages?after=&limit=`                              | CUSTOMER   | Conversación con el domiciliario (sondeo por cursor)              |
+| `POST /v1/orders/:orderId/chat/messages` (`{ quickReply }` o `{ text }`)           | CUSTOMER   | Escribir al domiciliario                                          |
+| `GET …/chat/unread-count`, `POST …/chat/read`                                      | CUSTOMER   | No leídos y marcar como leído                                     |
+| `GET/POST /v1/courier/me/deliveries/:orderId/chat/messages` (+ unread-count, read) | COURIER    | Lo mismo para el domiciliario asignado ahora                      |
+| `POST /v1/courier/me/deliveries/:orderId/call-attempts`                            | COURIER    | Registra que tocó "Llamar al cliente" (quién y cuándo)            |
+| `GET /v1/admin/orders/:orderId/chat/messages`                                      | SUPERADMIN | Solo lectura, si hay NO_RECIBIDO o una novedad durante la entrega |
+
+- **Ventana:** se abre al verificar el QR de recogida (EN_CAMINO). Antes: 409 `CHAT_NOT_OPEN`. Al
+  entregar, no completar la entrega o cerrarse el pedido, queda en solo lectura (`window: CLOSED`,
+  `canWrite: false`; escribir es 409 `CHAT_CLOSED`).
+- **Quién:** el cliente del pedido y el domiciliario asignado **ahora** (si se reasigna, el anterior
+  recibe 404, también al leer). Otro cliente: 404. El restaurante no lo ve.
+- **Mensajes:** rápidos con código fijo (domiciliario: `ON_MY_WAY`, `ARRIVED`, `AT_GATE`,
+  `CANT_FIND_ADDRESS`, `COME_OUT`; cliente: `COMING_DOWN`, `LET_IN`, `ONE_MOMENT`; la respuesta trae
+  los de tu rol en `quickReplies`) o texto de hasta 500 caracteres, sin archivos. Cada mensaje avisa
+  al otro participante; el aviso lleva el texto solo si es un mensaje rápido.
+- **Límite:** `CHAT_MESSAGE_LIMIT` (15) mensajes por usuario y pedido en `CHAT_MESSAGE_WINDOW` (1 min):
+  429 `TOO_MANY_REQUESTS` con `Retry-After`. En memoria (una instancia).
+- **Sondeo:** la respuesta trae `nextAfter`; la siguiente consulta usa `?after=<nextAfter>` y solo
+  recibe lo nuevo. Sin WebSocket.
+- **Teléfono:** `GET /v1/courier/me/deliveries/:orderId` trae `customer.phone` solo mientras el pedido
+  va en camino; en la lista, el historial y fuera de esa ventana es `null`.
+- **Teléfono obligatorio para comprar:** `PATCH /v1/me { phone }` (celular `3…` o fijo `60…`, 10
+  dígitos; acepta `+57`, espacios y guiones). Sin teléfono, `POST /v1/checkouts` responde 422
+  `PHONE_REQUIRED`. Los clientes de demostración ya tienen uno.
+- **Vivienda:** las direcciones aceptan `housingType` (`HOUSE`, `APARTMENT`, `COMPLEX`, `OFFICE`),
+  `complexName`, `tower`, `apartment` y `gateInstructions` (opcionales; `null` o vacío los borra).
+  Se copian a la entrega y los ven el cliente y el domiciliario; el restaurante no.
+
 ## Pagos
 
 | Endpoint                                                      | Rol                  | Qué hace                                                            |

@@ -14,6 +14,12 @@ describe('NotificationMessages', () => {
     expect(M.courierAssigned('COR-1', 'ADMIN', 'La Sazón')).toBe(
       'Te asignaron el pedido COR-1. Ya está listo: recógelo en La Sazón.',
     )
+    expect(M.chatMessage('COR-1', 'COURIER', 'Ya llegué')).toBe(
+      'COR-1: tu domiciliario escribió «Ya llegué».',
+    )
+    expect(M.chatMessage('COR-1', 'CUSTOMER', null)).toBe(
+      'COR-1: tienes un mensaje nuevo del cliente.',
+    )
     expect(M.readyForPickup('COR-1', 'La Sazón')).toBe(
       'COR-1 está listo. Ya puedes recogerlo en La Sazón.',
     )

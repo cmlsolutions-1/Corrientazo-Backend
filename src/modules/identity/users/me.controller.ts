@@ -27,7 +27,12 @@ export class MeController {
   }
 
   @Patch()
-  @ApiOperation({ summary: 'Actualiza el nombre y el correo propios' })
+  @ApiOperation({
+    summary: 'Actualiza el nombre, el correo y el teléfono propios',
+    description:
+      'El teléfono es obligatorio para comprar (las cuentas creadas con Google pueden no tenerlo) ' +
+      'y se comparte con el domiciliario solo mientras lleva el pedido.',
+  })
   @ApiOkResponse({ type: UserResponseDto })
   @ApiConflictResponse({ description: 'EMAIL_TAKEN: "Este correo ya pertenece a otra cuenta."' })
   updateMe(

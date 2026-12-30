@@ -70,6 +70,22 @@ export const NotificationMessages = {
     return `Se suspendió ${subject} con pedidos en curso: ${shown}${more}. No se cancelaron; reasígnalos o gestiónalos.`
   },
 
+  /**
+   * Chat del pedido (bloque B), al otro participante. Lleva el texto solo si es un mensaje rápido:
+   * el texto libre puede tener datos personales y el aviso se ve con el teléfono bloqueado.
+   */
+  chatMessage: (
+    orderNumber: string,
+    authorRole: 'CUSTOMER' | 'COURIER',
+    quickReplyText: string | null,
+  ) => {
+    const courier = authorRole === 'COURIER'
+    if (quickReplyText) {
+      return `${orderNumber}: ${courier ? 'tu domiciliario' : 'el cliente'} escribió «${quickReplyText}».`
+    }
+    return `${orderNumber}: tienes un mensaje nuevo ${courier ? 'de tu domiciliario' : 'del cliente'}.`
+  },
+
   /** D-26: al restaurante, por cada reseña nueva (sin el texto: lo lee en su panel). */
   reviewReceived: (orderNumber: string, foodRating: number) =>
     `${orderNumber}: recibiste una reseña nueva (comida: ${foodRating} de 5).`,

@@ -5,6 +5,7 @@ import { City } from '../../territory/entities/city.entity.js'
 import { CustomerAccountErrors } from '../customer-account.errors.js'
 import { AddressDto, type CreateAddressDto, type UpdateAddressDto } from '../dto/address.dto.js'
 import { CustomerAddress } from '../entities/customer-address.entity.js'
+import type { HousingDetails } from '../housing.js'
 
 const REQUIRED = {
   label: 'Ingresa el nombre de la dirección.',
@@ -71,6 +72,7 @@ export class AddressesService {
         sector: dto.sector!,
         addressLine: dto.addressLine!,
         reference: dto.reference ?? '',
+        ...housingChanges(dto),
         ...coordinates,
         isDefault,
       })
@@ -95,6 +97,7 @@ export class AddressesService {
       if (dto.sector !== undefined) changes.sector = dto.sector
       if (dto.addressLine !== undefined) changes.addressLine = dto.addressLine
       if (dto.reference !== undefined) changes.reference = dto.reference
+      Object.assign(changes, housingChanges(dto))
       if (dto.latitude !== undefined || dto.longitude !== undefined) {
         Object.assign(
           changes,
@@ -167,6 +170,23 @@ export class AddressesService {
     }
   }
 }
+
+/** Solo los campos de vivienda enviados (null los borra). */
+function housingChanges(dto: UpdateAddressDto): Partial<HousingDetails> {
+  const changes: Partial<HousingDetails> = {}
+  for (const field of HOUSING_FIELDS) {
+    if (dto[field] !== undefined) Object.assign(changes, { [field]: dto[field] })
+  }
+  return changes
+}
+
+const HOUSING_FIELDS = [
+  'housingType',
+  'complexName',
+  'tower',
+  'apartment',
+  'gateInstructions',
+] as const satisfies ReadonlyArray<keyof HousingDetails>
 
 const numberOrNull = (value: string | null): number | null =>
   value === null ? null : Number(value)

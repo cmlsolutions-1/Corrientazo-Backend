@@ -40,9 +40,12 @@ const EXPECTED_TABLES = [
   'customer_order',
   'delivery',
   'delivery_assignment_rejection',
+  'delivery_call_attempt',
   'delivery_fee_tier',
   'menu_option_group',
   'notification',
+  'order_chat_message',
+  'order_chat_read',
   'order_event',
   'order_item',
   'order_item_option',
@@ -67,7 +70,13 @@ const EXPECTED_TABLES = [
 
 /** Tablas con `updated_at`: cada una tiene su trigger `trg_<tabla>_updated_at` (schema.sql §13). */
 /** Tablas de solo inserción: trigger `trg_<tabla>_immutable` con fn_forbid_mutation (§13). */
-const INSERT_ONLY_TABLES = ['commission_rule', 'delivery_assignment_rejection', 'order_event']
+const INSERT_ONLY_TABLES = [
+  'commission_rule',
+  'delivery_assignment_rejection',
+  'delivery_call_attempt',
+  'order_chat_message',
+  'order_event',
+]
 
 const UPDATED_AT_TABLES = [
   'app_user',
@@ -81,6 +90,7 @@ const UPDATED_AT_TABLES = [
   'customer_order',
   'delivery',
   'delivery_fee_tier',
+  'order_chat_read',
   'order_payment',
   'payment_transaction',
   'payout_account',
@@ -1242,6 +1252,14 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     const undo = async (times: number) => {
       for (let i = 0; i < times; i++) await dataSource.undoLastMigration()
     }
+    await undo(2) // ContactDuringDeliveryTriggers, ContactDuringDelivery
+    expect(
+      await count(
+        dataSource,
+        `SELECT count(*) AS n FROM pg_class
+         WHERE relname IN ('order_chat_message', 'order_chat_read', 'delivery_call_attempt')`,
+      ),
+    ).toBe(0)
     await undo(2) // AssignmentRejectionTriggers, AssignmentRejections
     expect(
       await count(
@@ -1292,7 +1310,7 @@ describe('Migraciones y seeds (e2e, PostgreSQL 16)', () => {
     expect(await count(dataSource, 'SELECT count(*) AS n FROM menu_option_group')).toBe(0)
     await undo(3) // CatalogTriggers, CatalogSchema, ReferenceCities
     expect(await count(dataSource, 'SELECT count(*) AS n FROM city')).toBe(0)
-    await undo(projectMigrations.length - 21)
+    await undo(projectMigrations.length - 23)
 
     expect(await tables(dataSource)).toEqual([])
     expect(

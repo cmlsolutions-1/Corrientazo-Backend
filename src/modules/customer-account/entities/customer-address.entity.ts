@@ -11,6 +11,7 @@ import {
 } from 'typeorm'
 import { AppUser } from '../../identity/entities/app-user.entity.js'
 import { City } from '../../territory/entities/city.entity.js'
+import { HOUSING_CHECK, type HousingType } from '../housing.js'
 
 /**
  * Dirección guardada de un cliente (schema.sql §5, `customer_address`). Se borra físicamente:
@@ -24,6 +25,7 @@ import { City } from '../../territory/entities/city.entity.js'
      AND char_length(btrim(sector)) > 0
      AND char_length(btrim(address_line)) > 0`,
 )
+@Check('ck_customer_address_housing_type', HOUSING_CHECK)
 @Index('ix_customer_address_user', ['userId'])
 @Index('ix_customer_address_city', ['cityId'])
 // Máximo una dirección principal por cliente.
@@ -63,6 +65,22 @@ export class CustomerAddress {
 
   @Column({ type: 'numeric', precision: 9, scale: 6, nullable: true })
   longitude: string | null
+
+  /** Detalle de vivienda (opcional): tipo, conjunto, torre, apartamento y portería. */
+  @Column({ type: 'varchar', length: 12, nullable: true })
+  housingType: HousingType | null
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  complexName: string | null
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  tower: string | null
+
+  @Column({ type: 'varchar', length: 30, nullable: true })
+  apartment: string | null
+
+  @Column({ type: 'varchar', length: 300, nullable: true })
+  gateInstructions: string | null
 
   @Column({ type: 'boolean', default: false })
   isDefault: boolean
